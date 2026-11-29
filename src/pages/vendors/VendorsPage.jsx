@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
-import {
+import { FileText,
   Plus, Phone, MapPin, Pencil, Trash2, MessageCircle, FileDown, ChevronLeft, BookOpen, Ban, ArrowUpRight,
   Copy, Truck, BarChart3, Layers, PencilLine, ExternalLink, ChevronRight, Package,
 } from 'lucide-react';
@@ -10,6 +10,7 @@ import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import VendorFormModal from '../../components/vendors/VendorFormModal';
+import DesktopPartyList from '../../components/people/DesktopPartyList';
 import CustomBillsPanel from '../../components/vendors/CustomBillsPanel';
 import GlobalCustomBillsOverlay from '../../components/vendors/GlobalCustomBillsOverlay';
 import {
@@ -390,6 +391,11 @@ export default function VendorsPage() {
 
   const counts = useMemo(() => ({ all: rows.length, owing: rows.filter((r) => r.balance > 0.5).length, ahead: rows.filter((r) => r.balance < -0.5).length, settled: rows.filter((r) => Math.abs(r.balance) <= 0.5).length }), [rows]);
   const payable = useMemo(() => rows.filter((r) => r.balance > 0.5).reduce((s, r) => s + r.balance, 0), [rows]);
+  // Desktop list order: purchase balance (high first), then name; the badge adds open custom bills.
+  const desktopOrder = useMemo(() => {
+    const pb = vendorBalances({ purchases, vendorPayments: payments, purchaseReturns: returns });
+    return [...rows].sort((x, y) => (pb.get(String(y.id)) || 0) - (pb.get(String(x.id)) || 0) || String(x.name || '').localeCompare(String(y.name || '')));
+  }, [rows, purchases, payments, returns]);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((v) => (!q || v.name?.toLowerCase().includes(q) || String(v.phone || '').includes(q) || String(v.address || '').toLowerCase().includes(q))
@@ -455,23 +461,17 @@ export default function VendorsPage() {
         <VendorAccount key={open.id} vendor={open} onBack={() => setOpenId(null)} onEdit={() => { setEditing(open); setFormOpen(true); }} onDelete={() => setDeleting(open)} />
       ) : (
         <>
-          <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h1 className="font-display text-[26px] leading-tight font-extrabold tracking-tight text-foreground">Vendors</h1>
-              <p className="mt-0.5 text-sm text-muted-foreground">{counts.all.toLocaleString('en-PK')} vendor{counts.all === 1 ? '' : 's'}{counts.owing > 0 && <> · <span className="text-rose-700 dark:text-rose-400 font-medium">you owe {counts.owing === 1 ? '1 vendor' : `${counts.owing} vendors`} {rs(payable)}</span></>}</p>
-            </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setShowGlobalBills(true)} className="h-10 px-3.5 rounded-xl border border-border bg-card text-sm font-medium inline-flex items-center gap-2 hover:bg-muted"><Layers size={15} /> <span className="hidden sm:inline">All custom bills</span><span className="sm:hidden">Bills</span></button>
-              <button type="button" onClick={exportPDF} disabled={exportingPDF || !filtered.length} title="Download the vendor list as PDF" aria-label="Download the vendor list as PDF" className="h-10 w-10 shrink-0 rounded-xl border border-border bg-card inline-flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"><FileDown size={15} /></button>
-              <button type="button" onClick={() => navigate('/vendor-reports')} className="h-10 px-3.5 rounded-xl border border-border bg-card text-sm font-medium inline-flex items-center gap-2 hover:bg-muted"><BarChart3 size={15} /> Reports</button>
-              <button type="button" onClick={() => { setEditing(null); setFormOpen(true); }} className="ml-auto sm:ml-0 h-10 px-4 rounded-xl bg-primary text-primary-foreground text-sm font-semibold inline-flex items-center gap-2 shadow-sm hover:opacity-95"><Plus size={16} /> Add<span className="hidden sm:inline"> vendor</span></button>
-            </div>
-          </header>
-          <PeopleList rows={filtered} columns={columns} search={search} onSearch={setSearch}
-            filters={[['all', 'All', counts.all], ['owing', 'You owe', counts.owing], ['ahead', 'Paid ahead', counts.ahead], ['settled', 'Settled', counts.settled]]}
-            filter={filter} onFilter={setFilter} onOpen={(r) => setOpenId(r.id)} defaultSort={{ key: 'balance', dir: 'desc' }}
-            emptyIcon={Truck} emptyTitle={vendors.length ? 'No vendor matches' : 'No vendors yet'} emptyHint={vendors.length ? 'Try another search or filter.' : 'Add the suppliers you buy stock from.'}
-            searchPlaceholder="Search name, phone or address" />
+          <DesktopPartyList kind="vendor" icon={Truck} title="Vendors"
+            subtitle={`${counts.all} supplier${counts.all !== 1 ? 's' : ''} · Accounts Payable`}
+            rows={desktopOrder}
+            onOpen={(r) => setOpenId(r.id)}
+            emptyTitle={vendors.length ? 'No vendor matches' : 'No vendors yet'}
+            emptyHint={vendors.length ? 'Try another search.' : 'Add the suppliers you buy stock from.'}
+            actions={<>
+              <button type="button" onClick={() => setShowGlobalBills(true)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-background px-4 text-sm font-medium shadow-sm hover:bg-muted"><Layers size={15} /> All custom bills</button>
+              <button type="button" onClick={() => navigate('/vendor-reports')} className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-background px-4 text-sm font-medium shadow-sm hover:bg-muted"><FileText size={15} /> Vendor Reports</button>
+              <button type="button" onClick={() => { setEditing(null); setFormOpen(true); }} className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm hover:opacity-95"><Plus size={16} /> Add Vendor</button>
+            </>} />
         </>
       )}
 

@@ -16,6 +16,7 @@ import CheckoutModal from '@/components/sales/CheckoutModal';
 import ReceiptModal from '../../components/sales/ReceiptModal';
 import CustomerFormModal from '../../components/customers/CustomerFormModal';
 import { cn } from '@/lib/utils';
+import { whoAmI } from '@/lib/activity';
 
 /* ══════════════════════════════════════════════════════════════════════════
    Sale lines follow the desktop app's conventions so both apps agree:
@@ -425,6 +426,7 @@ export default function POSPage() {
     const sale = {
       id: saleId,
       invoice_no: billNo,
+      created_by: whoAmI().name,
       customer_id: cid ? Number(cid) : null,
       subtotal: Math.round(subtotal * 100) / 100,
       discount: Math.round(discountAmount * 100) / 100,

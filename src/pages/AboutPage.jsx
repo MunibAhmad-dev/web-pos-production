@@ -95,9 +95,9 @@ export default function AboutPage() {
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-emerald-500 hover:bg-emerald-600 text-white transition-colors">
                 <MessageCircle size={14} /> WhatsApp · 0329-8748232
               </a>
-              <a href="mailto:munibahmadvfx@gmail.com"
+              <a href="mailto:munibahmad4735@gmail.com"
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border hover:bg-muted transition-colors">
-                <Mail size={14} /> munibahmadvfx@gmail.com
+                <Mail size={14} /> munibahmad4735@gmail.com
               </a>
             </div>
           </div>

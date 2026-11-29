@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
+import { MoreVertical, ShoppingCart, Truck,
   Search, X, ChevronLeft, ChevronDown, Printer, FileDown, MessageCircle, Undo2, PencilLine, Ban,
   ArrowUpRight, ArrowDownLeft, FileText, ExternalLink, Lock,
 } from 'lucide-react';
@@ -23,8 +23,9 @@ function dayLabel(raw) {
   return d.toLocaleDateString('en-PK', { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 }
 
-const PERIODS = [['all', 'All time'], ['today', 'Today'], ['week', 'Last 7 days'], ['month', 'This month'], ['custom', 'Custom']];
+const PERIODS = [['all', 'All time'], ['today', 'Today'], ['week', '7 days'], ['30', '30 days'], ['month', 'This month'], ['custom', 'Custom']];
 function periodStart(period, from) {
+  if (period === '30') return new Date(Date.now() - 30 * 864e5);
   const n = new Date();
   if (period === 'today') return new Date(n.getFullYear(), n.getMonth(), n.getDate());
   if (period === 'week') return new Date(n.getFullYear(), n.getMonth(), n.getDate() - 6);
@@ -40,7 +41,9 @@ const STATE = {
   returned: ['Returned', 'bg-muted text-muted-foreground', 'text-muted-foreground border-border'],
   cancelled: ['Cancelled', 'bg-muted text-muted-foreground', 'text-muted-foreground border-border'],
 };
-const STATUS_FILTERS = [['all', 'All'], ['unpaid', 'Unpaid'], ['partial', 'Part paid'], ['paid', 'Paid'], ['returned', 'Returned'], ['cancelled', 'Cancelled']];
+const STATUS_FILTERS = [['all', 'Any status'], ['owed', 'Still owed'], ['paid', 'Paid'], ['cancelled', 'Cancelled & returned'], ['edited', 'Edited']];
+const STATUS_LOOK = { paid: ['Paid', 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400', 'bg-emerald-500'], partial: ['Partial', 'bg-amber-500/10 text-amber-700 dark:text-amber-400', 'bg-amber-500'], unpaid: ['Unpaid', 'bg-rose-500/10 text-rose-700 dark:text-rose-400', 'bg-rose-500'], returned: ['Returned', 'bg-muted text-muted-foreground', 'bg-muted-foreground/60'], cancelled: ['Cancelled', 'bg-muted text-muted-foreground', 'bg-muted-foreground/60'] };
+const initialsOf = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
 /* ── Rows (desktop get-invoices rules) ────────────────────────────────────── */
 function useInvoiceRows() {
@@ -185,7 +188,7 @@ export default function InvoicesPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [search, setSearch] = useState('');
-  const [shown, setShown] = useState(80);
+  const [shown, setShown] = useState(50);
   const [selectedKey, setSelectedKey] = useState(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [returning, setReturning] = useState(null);
@@ -199,12 +202,15 @@ export default function InvoicesPage() {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
       if (type !== 'all' && r.kind !== type) return false;
-      if (status !== 'all' && r.state !== status) return false;
+      if (status === 'owed' && !(r.remaining > 0.5 && r.state !== 'cancelled')) return false;
+      if (status === 'paid' && r.state !== 'paid') return false;
+      if (status === 'cancelled' && !['cancelled', 'returned'].includes(r.state)) return false;
+      if (status === 'edited' && !r.raw?.edited_at) return false;
       if (start || end) { const d = parseDate(r.date); if (!d || (start && d < start) || (end && d > end)) return false; }
       return !q || r.search.includes(q);
     });
   }, [rows, type, status, period, from, to, search]);
-  useEffect(() => setShown(80), [type, status, period, from, to, search]);
+  useEffect(() => setShown(50), [type, status, period, from, to, search]);
 
   const summary = useMemo(() => {
     const live = filtered.filter((r) => r.state !== 'cancelled');
@@ -226,8 +232,9 @@ export default function InvoicesPage() {
     return out;
   }, [filtered, shown]);
 
-  const selected = rows.find((r) => r.key === selectedKey) || (typeof window !== 'undefined' && window.innerWidth >= 1024 ? filtered[0] : null);
+  const selected = rows.find((r) => r.key === selectedKey) || null;
   const pick = (r) => { setSelectedKey(r.key); setMobileOpen(true); };
+  const closeDetail = () => { setSelectedKey(null); setMobileOpen(false); };
 
   const invoiceData = (r) => {
     const settings = getReceiptSettings();
@@ -253,164 +260,170 @@ export default function InvoicesPage() {
   const canAct = sel && sel.kind === 'sale' && sel.state !== 'cancelled';
   const editLocked = sel && sel.returned > 0;
 
+  const visible = filtered.slice(0, shown);
+  const pill = (on) => cn('rounded-full font-medium transition-all', on ? 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.1)]' : 'text-muted-foreground hover:text-foreground');
+  const GRID = 'md:grid-cols-[minmax(0,1fr)_120px_110px_40px] xl:grid-cols-[minmax(0,1.4fr)_minmax(0,160px)_120px_110px_90px_40px]';
+
   return (
-    <div className="flex flex-col gap-4 lg:h-[calc(100dvh-8.5rem)]">
-      {/* Header */}
-      <header className={cn('flex-col gap-4', mobileOpen && sel ? 'hidden lg:flex' : 'flex')}>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h1 className="font-display text-[26px] leading-tight font-extrabold tracking-tight text-foreground">Invoices</h1>
-            <p className="mt-0.5 text-sm text-muted-foreground">Every sale invoice and purchase bill, in one place</p>
+    <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-6 pb-12 pt-2">
+      {/* Header — same as the desktop Invoices page */}
+      <section className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[32px] font-semibold leading-tight tracking-[-0.025em]">Invoices</h1>
+          <p className="mt-1 text-[14px] text-muted-foreground">Every sale and purchase bill — open one to print, edit, return or cancel it.</p>
+        </div>
+        <span className="text-[13px] text-muted-foreground">{filtered.length.toLocaleString('en-PK')} bill{filtered.length === 1 ? '' : 's'}</span>
+      </section>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-full bg-muted/70 p-0.5">
+          {[['all', 'All'], ['sale', 'Sales'], ['purchase', 'Purchases']].map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setType(k)} className={cn('h-9 px-4 text-[13px]', pill(type === k))}>{l}</button>
+          ))}
+        </div>
+        <div className="relative">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" size={15} />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Invoice no, customer or supplier"
+            className="h-10 w-[300px] max-w-full rounded-full border border-border/70 bg-background pl-10 pr-9 text-[13px] outline-none focus:border-foreground/30" />
+          {search && <button type="button" onClick={() => setSearch('')} aria-label="Clear" className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"><X size={13} /></button>}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex flex-wrap rounded-full bg-muted/70 p-0.5">
+          {PERIODS.map(([k, l]) => <button key={k} type="button" onClick={() => setPeriod(k)} className={cn('h-8 px-3.5 text-[12.5px]', pill(period === k))}>{l}</button>)}
+        </div>
+        {period === 'custom' && (
+          <div className="flex items-center gap-1.5">
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" className="h-8 rounded-full border border-border/70 bg-background px-3 text-[12.5px]" />
+            <span className="text-muted-foreground">to</span>
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" className="h-8 rounded-full border border-border/70 bg-background px-3 text-[12.5px]" />
           </div>
-          <div className="inline-flex self-start sm:self-auto rounded-xl border border-border bg-card p-1" role="tablist" aria-label="Invoice type">
-            {[['all', 'All'], ['sale', 'Sales'], ['purchase', 'Purchases']].map(([k, l]) => (
-              <button key={k} type="button" role="tab" aria-selected={type === k} onClick={() => setType(k)}
-                className={cn('h-8 px-3.5 rounded-lg text-sm font-medium transition-colors', type === k ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
-            ))}
+        )}
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {STATUS_FILTERS.map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setStatus(k)}
+              className={cn('h-8 rounded-full border px-3 text-[12.5px] font-medium transition-colors', status === k ? 'border-foreground bg-foreground text-background' : 'border-border/70 text-muted-foreground hover:text-foreground')}>{l}</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        {[
+          { k: 'Bills', v: filtered.length.toLocaleString('en-PK'), s: status !== 'all' ? 'matching the filters' : `${summary.salesCount.toLocaleString('en-PK')} sales · ${summary.buyCount.toLocaleString('en-PK')} purchases`, show: true },
+          { k: 'Sold', v: `PKR ${Math.round(summary.billed).toLocaleString('en-PK')}`, s: 'after returns, not cancelled', show: type !== 'purchase' },
+          { k: 'Bought', v: `PKR ${Math.round(summary.bought).toLocaleString('en-PK')}`, s: 'after returns, not cancelled', show: type !== 'sale' },
+          { k: 'Customers still owe', v: `PKR ${Math.round(summary.due).toLocaleString('en-PK')}`, s: 'on these sale bills', show: type !== 'purchase' },
+          { k: 'You still owe suppliers', v: `PKR ${Math.round(summary.owed).toLocaleString('en-PK')}`, s: 'on these purchase bills', show: type !== 'sale' },
+        ].filter((t) => t.show).map((t) => (
+          <div key={t.k} className="rounded-[20px] border border-border/60 bg-card px-4 py-3">
+            <p className="text-[11.5px] font-medium text-muted-foreground">{t.k}</p>
+            <p className="mt-1 text-[20px] font-semibold tabular-nums tracking-tight">{t.v}</p>
+            <p className="text-[11px] text-muted-foreground">{t.s}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="overflow-hidden rounded-[24px] border border-border/60 bg-card">
+        <div className={cn('hidden gap-4 border-b border-border/50 bg-muted/30 px-5 py-2.5 text-[11.5px] font-medium text-muted-foreground md:grid', GRID)}>
+          <span>Bill</span><span className="hidden xl:block">Done by</span><span className="text-right">Total</span><span className="text-center">Status</span><span className="hidden text-center xl:block">Date</span><span />
+        </div>
+        {visible.length === 0 ? (
+          <div className="px-6 py-16 text-center">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground"><FileText size={20} /></span>
+            <p className="mt-3 text-[14px] font-medium">{search ? 'Nothing matches' : 'No bills yet'}</p>
+            <p className="mt-1 text-[13px] text-muted-foreground">{search ? `No bill matches “${search}”.` : 'Sales and purchases show up here.'}</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-border/40">
+            {visible.map((r) => {
+              const [label, tone, dot] = STATUS_LOOK[r.state] || STATUS_LOOK.unpaid;
+              const off = r.state === 'cancelled' || r.state === 'returned';
+              const by = r.raw?.created_by;
+              const d = parseDate(r.date);
+              return (
+                <div key={r.key} onClick={() => pick(r)}
+                  className={cn('group grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-5 py-3.5 transition-colors hover:bg-muted/40', GRID, off && 'opacity-60')}>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-full', r.kind === 'sale' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-sky-500/10 text-sky-600 dark:text-sky-400')}>
+                      {r.kind === 'sale' ? <ShoppingCart size={16} /> : <Truck size={16} />}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-[13.5px] font-semibold">{r.party || (r.kind === 'sale' ? 'Walk-in customer' : 'Supplier')}</p>
+                        {r.raw?.edited_at && <span className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-px text-[10.5px] font-medium text-amber-700 dark:text-amber-400">edited</span>}
+                      </div>
+                      <p className="truncate text-[12px] tabular-nums text-muted-foreground">{r.no}<span className="xl:hidden"> · {d && !isNaN(d) ? d.toLocaleDateString('en-PK', { day: 'numeric', month: 'short' }) : ''}</span></p>
+                      {by && <span className="mt-0.5 inline-flex max-w-full items-center gap-1.5 text-[11.5px] text-muted-foreground xl:hidden"><span className="flex h-4 w-4 items-center justify-center rounded-full bg-violet-500 text-[8px] font-bold text-white">{initialsOf(by)}</span> By <span className="truncate font-medium text-foreground">{String(by).split(' ')[0]}</span></span>}
+                    </div>
+                  </div>
+                  <div className="hidden min-w-0 xl:block">
+                    {by ? (
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-violet-500 text-[10px] font-bold text-white">{initialsOf(by)}</span>
+                        <span className="min-w-0 leading-tight"><span className="block truncate text-[12.5px] font-medium text-foreground">{by}</span><span className="block truncate text-[11px] text-muted-foreground">Made this</span></span>
+                      </span>
+                    ) : <span className="text-[12.5px] text-muted-foreground">—</span>}
+                  </div>
+                  <p className="text-right text-[14px] font-semibold tabular-nums">PKR {Math.round(Math.max(0, r.total - r.returned)).toLocaleString('en-PK')}</p>
+                  <div className="hidden justify-center md:flex">
+                    <span className={cn('inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold', tone)}><span className={cn('h-1.5 w-1.5 rounded-full', dot)} />{label}</span>
+                  </div>
+                  <p className="hidden text-center text-[12.5px] text-muted-foreground xl:block">{d && !isNaN(d) ? d.toLocaleDateString('en-PK', { day: 'numeric', month: 'short' }) : ''}</p>
+                  <div className="hidden justify-end md:flex">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100"><MoreVertical size={14} /></span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {filtered.length > shown && (
+          <div className="flex justify-center border-t border-border/40 p-4">
+            <button type="button" onClick={() => setShown((n) => n + 50)} className="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-background px-4 text-[12.5px] font-medium hover:bg-muted">
+              <ChevronDown size={13} /> Load {Math.min(50, filtered.length - shown)} more
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Bill — opens in a window, like the desktop */}
+      {sel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]" onClick={closeDetail}>
+          <div className="flex max-h-[92vh] w-full max-w-[760px] flex-col overflow-hidden rounded-[28px] border border-border/60 bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex flex-wrap items-center gap-2 border-b border-border/70 bg-card px-4 py-3">
+              <p className="mr-auto min-w-0 truncate text-[15px] font-semibold">{sel.no}</p>
+              {sel.kind === 'sale' ? (
+                <>
+                  <button type="button" onClick={() => printInvoice(invoiceData(sel))} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium hover:bg-muted"><Printer size={15} /> Print</button>
+                  <button type="button" onClick={async () => { try { await downloadInvoicePdf(invoiceData(sel)); } catch { showToast('Could not create the PDF', 'error'); } }} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium hover:bg-muted"><FileDown size={15} /> PDF</button>
+                  {sel.phone && <a href={buildWhatsAppLink(invoiceData(sel))} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"><MessageCircle size={15} /> WhatsApp</a>}
+                </>
+              ) : (
+                <button type="button" onClick={() => navigate('/purchases')} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium hover:bg-muted"><ExternalLink size={15} /> Open in Purchases</button>
+              )}
+              <button type="button" onClick={closeDetail} aria-label="Close" className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"><X size={17} /></button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto bg-muted/30 px-4 py-6 sm:px-6">
+              <InvoiceDocument row={sel} store={store} />
+              {canAct && (
+                <div className="mx-auto mt-5 flex w-full max-w-[640px] flex-wrap gap-2">
+                  <button type="button" onClick={() => setReturning(sel)} disabled={busy || sel.state === 'returned' || !sel.lines.length}
+                    className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-card px-4 text-sm font-medium hover:bg-muted disabled:opacity-50"><Undo2 size={15} /> Return items</button>
+                  <button type="button" onClick={() => setEditing(sel)} disabled={busy || editLocked || !sel.lines.length}
+                    title={editLocked ? 'Items were returned on this invoice, so it can’t be edited' : 'Edit items'}
+                    className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-card px-4 text-sm font-medium hover:bg-muted disabled:opacity-50">
+                    {editLocked ? <Lock size={15} /> : <PencilLine size={15} />} Edit items
+                  </button>
+                  <button type="button" onClick={() => setConfirmCancel(sel)} disabled={busy}
+                    className="ml-auto inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-medium text-rose-600 hover:bg-rose-500/10 disabled:opacity-50"><Ban size={15} /> Cancel invoice</button>
+                  {editLocked && <p className="basis-full text-xs text-muted-foreground">Editing is locked because items were returned on this invoice — the same rule as the counter app.</p>}
+                </div>
+              )}
+            </div>
           </div>
         </div>
-        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border/70 bg-border/70 lg:grid-cols-4">
-          {[
-            ['Sales billed', rs(summary.billed), `${summary.salesCount.toLocaleString('en-PK')} invoices · net of returns`],
-            ['Still to collect', rs(summary.due), `${summary.dueCount} unpaid or part paid`, summary.due > 0.5 && 'text-amber-700 dark:text-amber-400'],
-            ['Purchases', rs(summary.bought), `${summary.buyCount.toLocaleString('en-PK')} bills`],
-            ['You owe vendors', rs(summary.owed), 'On these bills', summary.owed > 0.5 && 'text-rose-700 dark:text-rose-400'],
-          ].map(([l, v, sub, tone]) => (
-            <div key={l} className="bg-card px-4 py-3.5">
-              <dt className="text-xs text-muted-foreground">{l}</dt>
-              <dd className={cn('mt-1 text-lg font-bold tabular-nums tracking-tight text-foreground', tone)}>{v}</dd>
-              <dd className="text-[11px] text-muted-foreground">{sub}</dd>
-            </div>
-          ))}
-        </dl>
-      </header>
-
-      <div className="flex-1 min-h-0 grid gap-4 lg:grid-cols-[380px_minmax(0,1fr)] xl:grid-cols-[420px_minmax(0,1fr)]">
-        {/* List */}
-        <section className={cn('min-h-0 flex-col rounded-2xl border border-border/70 bg-card overflow-hidden', mobileOpen && sel ? 'hidden lg:flex' : 'flex')}>
-          <div className="p-3 border-b border-border/70 grid gap-2.5">
-            <div className="flex gap-2">
-              <div className="relative flex-1 min-w-0">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Invoice no, customer, item" aria-label="Search invoices"
-                  className="w-full h-10 rounded-xl border border-border bg-background pl-9 pr-8 text-sm outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary" />
-                {search && <button type="button" onClick={() => setSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 h-6 w-6 rounded inline-flex items-center justify-center text-muted-foreground hover:bg-muted" aria-label="Clear search"><X size={14} /></button>}
-              </div>
-              <div className="relative shrink-0">
-                <select value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Period"
-                  className="h-10 appearance-none rounded-xl border border-border bg-background pl-3 pr-7 text-xs font-medium outline-none">
-                  {PERIODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                </select>
-                <ChevronDown size={13} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              </div>
-            </div>
-            {period === 'custom' && (
-              <div className="grid grid-cols-2 gap-2">
-                <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" className="h-9 rounded-lg border border-border bg-background px-2 text-xs" />
-                <input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" className="h-9 rounded-lg border border-border bg-background px-2 text-xs" />
-              </div>
-            )}
-            <div className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
-              {STATUS_FILTERS.map(([k, l]) => (
-                <button key={k} type="button" onClick={() => setStatus(k)}
-                  className={cn('h-7 shrink-0 rounded-full px-2.5 text-xs font-medium border transition-colors',
-                    status === k ? 'bg-foreground text-background border-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>{l}</button>
-              ))}
-            </div>
-          </div>
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            {filtered.length === 0 && (
-              <div className="px-6 py-16 text-center">
-                <FileText size={20} className="mx-auto mb-2 text-muted-foreground" />
-                <p className="text-sm font-medium text-foreground">{rows.length ? 'No invoice matches' : 'No invoices yet'}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{rows.length ? 'Try another search or period.' : 'Sales you make show up here.'}</p>
-              </div>
-            )}
-            {groups.map((g) => (
-              <div key={g.label}>
-                <p className="sticky top-0 z-[1] bg-card/95 backdrop-blur px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground border-b border-border/50">{g.label}</p>
-                <ul className="divide-y divide-border/50">
-                  {g.rows.map((r) => {
-                    const on = sel?.key === r.key;
-                    const [label, chip] = STATE[r.state];
-                    return (
-                      <li key={r.key}>
-                        <button type="button" onClick={() => pick(r)} aria-current={on ? 'true' : undefined}
-                          className={cn('relative w-full flex items-center gap-3 px-4 py-3 text-left transition-colors', on ? 'bg-primary/[0.07]' : 'hover:bg-muted/50')}>
-                          {on && <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-primary" aria-hidden="true" />}
-                          <span className={cn('h-9 w-9 rounded-lg inline-flex items-center justify-center shrink-0',
-                            r.kind === 'sale' ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400' : 'bg-violet-500/10 text-violet-600 dark:text-violet-400')}>
-                            {r.kind === 'sale' ? <ArrowUpRight size={16} /> : <ArrowDownLeft size={16} />}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-2">
-                              <span className="text-sm font-medium text-foreground truncate">{r.party}</span>
-                            </span>
-                            <span className="block text-xs text-muted-foreground truncate tabular-nums">{r.no} · {fmtTime(r.date)}</span>
-                          </span>
-                          <span className="text-right shrink-0">
-                            <span className={cn('block text-sm font-semibold tabular-nums', r.state === 'cancelled' ? 'text-muted-foreground line-through' : 'text-foreground')}>{rs(r.total)}</span>
-                            <span className={cn('mt-0.5 inline-block rounded px-1.5 py-px text-[10px] font-semibold', chip)}>{r.remaining > 0.5 && r.state === 'partial' ? `${rs(r.remaining)} due` : label}</span>
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-            {filtered.length > shown && (
-              <div className="p-3 text-center">
-                <button type="button" onClick={() => setShown((n) => n + 80)} className="h-8 px-3 rounded-lg border border-border text-xs font-medium text-muted-foreground hover:text-foreground">Show more · {(filtered.length - shown).toLocaleString('en-PK')} left</button>
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* Detail */}
-        <section className={cn('min-h-0 flex-col rounded-2xl border border-border/70 bg-muted/30 overflow-hidden', mobileOpen && sel ? 'flex' : 'hidden lg:flex')}>
-          {sel ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2 border-b border-border/70 bg-card px-3 sm:px-4 py-2.5">
-                <button type="button" onClick={() => setMobileOpen(false)} className="lg:hidden h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-muted" aria-label="Back to invoices"><ChevronLeft size={18} /></button>
-                <p className="mr-auto min-w-0 text-sm font-semibold text-foreground truncate">{sel.no}</p>
-                {sel.kind === 'sale' ? (
-                  <>
-                    <button type="button" onClick={() => printInvoice(invoiceData(sel))} className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:bg-muted" title="Print"><Printer size={15} /><span className="hidden sm:inline">Print</span></button>
-                    <button type="button" onClick={async () => { try { await downloadInvoicePdf(invoiceData(sel)); } catch { showToast('Could not create the PDF', 'error'); } }} className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:bg-muted" title="Download PDF"><FileDown size={15} /><span className="hidden sm:inline">PDF</span></button>
-                    {sel.phone && <a href={buildWhatsAppLink(invoiceData(sel))} target="_blank" rel="noopener noreferrer" className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10" title="Send on WhatsApp"><MessageCircle size={15} /><span className="hidden sm:inline">WhatsApp</span></a>}
-                  </>
-                ) : (
-                  <button type="button" onClick={() => navigate('/purchases')} className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:bg-muted"><ExternalLink size={15} /> Open in Purchases</button>
-                )}
-              </div>
-              <div className="flex-1 min-h-0 overflow-y-auto px-3 py-5 sm:px-6 sm:py-8">
-                <InvoiceDocument row={sel} store={store} />
-                {canAct && (
-                  <div className="mx-auto mt-5 flex w-full max-w-[640px] flex-wrap gap-2">
-                    <button type="button" onClick={() => setReturning(sel)} disabled={busy || sel.state === 'returned' || !sel.lines.length}
-                      className="h-10 px-4 rounded-xl border border-border bg-card text-sm font-medium inline-flex items-center gap-2 hover:bg-muted disabled:opacity-50"><Undo2 size={15} /> Return items</button>
-                    <button type="button" onClick={() => setEditing(sel)} disabled={busy || editLocked || !sel.lines.length}
-                      title={editLocked ? 'Items were returned on this invoice, so it can’t be edited' : 'Edit items'}
-                      className="h-10 px-4 rounded-xl border border-border bg-card text-sm font-medium inline-flex items-center gap-2 hover:bg-muted disabled:opacity-50">
-                      {editLocked ? <Lock size={15} /> : <PencilLine size={15} />} Edit items
-                    </button>
-                    <button type="button" onClick={() => setConfirmCancel(sel)} disabled={busy}
-                      className="ml-auto h-10 px-4 rounded-xl text-sm font-medium inline-flex items-center gap-2 text-rose-600 hover:bg-rose-500/10 disabled:opacity-50"><Ban size={15} /> Cancel invoice</button>
-                    {editLocked && <p className="basis-full text-xs text-muted-foreground">Editing is locked because items were returned on this invoice — the same rule as the counter app.</p>}
-                  </div>
-                )}
-              </div>
-            </>
-          ) : (
-            <div className="h-full min-h-[320px] flex flex-col items-center justify-center text-center px-6">
-              <span className="h-12 w-12 rounded-full bg-muted inline-flex items-center justify-center mb-3"><FileText size={20} className="text-muted-foreground" /></span>
-              <p className="text-sm font-medium text-foreground">Choose an invoice</p>
-              <p className="text-xs text-muted-foreground mt-1">It opens here, ready to print or share.</p>
-            </div>
-          )}
-        </section>
-      </div>
+      )}
 
       {returning && <ReturnDialog row={returning} onClose={() => setReturning(null)} />}
       <EditSaleModal open={!!editing} onClose={() => setEditing(null)} sale={editing?.raw} items={editing?.lines || []} products={list('product')} onSave={saveEdit} />

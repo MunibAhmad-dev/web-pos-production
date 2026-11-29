@@ -27,7 +27,9 @@ export function lineView(it, product) {
   if (String(product?.unit_type || it.unit_type || '').toLowerCase() === 'gram') {
     return { qty: `${qtyFmt(q / 1000)} kg`, rate: `${rs(price * 1000)}/kg`, amount: q * price };
   }
-  const unit = it.box_name || (num(it.carton_qty) > 0 ? 'box' : (product?.unit && product.unit !== 'pcs' ? product.unit : ''));
+  // 'box' only for real wholesale lines — desktop lines carry box_name='box' even for single pieces.
+  const wholesale = num(it.carton_qty) > 0 || num(it.box_qty) > 0 || num(it.cartons) > 0 || num(it.boxes) > 0;
+  const unit = wholesale ? (it.box_name || 'box') : (product?.unit && product.unit !== 'pcs' ? product.unit : '');
   return { qty: `${qtyFmt(q)}${unit ? ` ${unit}` : ''}`, rate: rs(price), amount: q * price };
 }
 

@@ -92,6 +92,8 @@ export async function fetchInstanceStatus() {
       store_name: data.store_name || session.store_name,
       cloud_blocked: data.cloud_blocked ?? session.cloud_blocked,
       days_remaining: data.days_remaining ?? session.days_remaining,
+      license_plan: data.license_plan ?? session.license_plan,
+      license_expiry: data.license_expiry !== undefined ? data.license_expiry : session.license_expiry,
     });
   }
   return data;
@@ -106,6 +108,7 @@ export async function fetchInstanceStatus() {
 const DEVICE_PREF_KEYS = new Set(['theme', 'sidebar_collapsed', 'pos_nav_closed_groups', 'pos_product_view']);
 
 export function logoutShop() {
+  try { sessionStorage.removeItem('web_pos_user'); } catch { /* ignore */ }
   try {
     const keys = [];
     for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));

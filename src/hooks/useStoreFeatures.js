@@ -17,12 +17,14 @@ export function useStoreFeatures() {
   return useMemo(() => {
     let s = {};
     try { s = list('settings')?.[0] || {}; } catch { s = {}; }
-    const on = (key) => Number(s[key]) === 1 || s[key] === true || !!modules[key];
+    // modules already prefers the shop's synced switches over the browser copy
+    const on = (key) => (key in modules ? !!modules[key] : (Number(s[key]) === 1 || s[key] === true));
     return {
       wholesale: on('wholesale_module_enabled'),
       mobile: on('mobile_module_enabled'),
       pharmacy: on('pharmacy_module_enabled'),
       dms: on('dms_module_enabled'),
+      warranty: on('warranty_module_enabled'),
       fbr: on('fbr_enabled') || localFbrEnabled(),
     };
   }, [list, modules]);

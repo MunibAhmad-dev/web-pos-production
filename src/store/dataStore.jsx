@@ -2,10 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import cloudApi from '../api/cloudClient';
 import { pushEvents, nextId } from '../api/syncClient';
 import { registerInvoiceNumber } from '../utils/receipt';
+import { activityFor } from '@/lib/activity';
 import {
   openPosDB, idbPutMany, idbDeleteMany, idbReplaceAll, idbGetAll, idbGetSince, idbGetBefore, idbGetSaleItems,
   idbClearAll, getIdbMeta, setIdbMeta,
-  ALL_IDB_TYPES, WINDOWED_TYPES, WINDOW_DAYS, idbGetSinceLoose } from './idb';
+  WINDOWED_TYPES, WINDOW_DAYS, idbGetSinceLoose, DB_VERSION } from './idb';
 
 const DataStoreContext = createContext(null);
 
@@ -48,10 +49,12 @@ const PLURAL_TO_SINGULAR = {
   customer_khata:         'customer_khata',
   vendor_khata:           'vendor_khata',
   product_batches:        'product_batch',
+  activity_log:           'activity_log',
 };
 const ENTITY_TYPES = Object.values(PLURAL_TO_SINGULAR);
 
 const FULL_RESYNC_INTERVAL_MS = 10 * 60 * 1000; // 10 min
+const FULL_HISTORY_MAX_SALES = 50_000;            // up to this many bills, all history is kept in memory
 const INCREMENTAL_REFRESH_MS  = 45 * 1000;       // 45 s
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -88,6 +91,7 @@ export function DataStoreProvider({ children }) {
   const lastSyncRef = useRef(null);
   const persistRef = useRef(null);   // background save of the full export into IDB
   const historyRef = useRef(null);   // ensureFullHistory() in flight / done
+  const ensureFullHistoryRef = useRef(null);
   const [historyLoaded, setHistoryLoaded] = useState(false);
 
   // Clean up legacy localStorage cache on first mount
@@ -215,7 +219,7 @@ export function DataStoreProvider({ children }) {
       if (!data?.hasMore || data?.lastId == null) break;
       params = { sinceId: data.lastId };
     }
-    const next = { savedAt: pulledAt || new Date().toISOString(), lastId };
+    const next = { savedAt: pulledAt || new Date().toISOString(), lastId, schema: meta?.schema ?? lastSyncRef.current?.schema, salesCount: meta?.salesCount ?? lastSyncRef.current?.salesCount };
     lastSyncRef.current = next;
     setIdbMeta(next);
   }, [applyIncoming, persistIncomingToIdb]);
@@ -230,13 +234,18 @@ export function DataStoreProvider({ children }) {
       // ── 1. Try IDB cache (skip on forced resync) ──
       if (!force) {
         const meta = getIdbMeta();
-        if (meta?.savedAt) {
+        // A saved copy made by an older version lacks the record types added since (e.g. the activity
+        // log) — download fresh once instead of starting from it.
+        if (meta?.savedAt && Number(meta.schema || 0) >= DB_VERSION) {
           try {
             const db = await openPosDB();
             await hydrateFromIdb(db);
             lastSyncRef.current = meta;
             setBootstrapped(true);
             setLoading(false);
+            // Shops of normal size get every old record in memory too, so all-time numbers (invoices,
+            // customer histories, balance sheet) match the desktop. Very large shops keep the 60-day window.
+            if (Number(meta.salesCount ?? Infinity) <= FULL_HISTORY_MAX_SALES) setTimeout(() => { ensureFullHistoryRef.current?.(); }, 1500);
 
             // Background catch-up — fire and forget
             void pullSince(meta).catch(() => {});
@@ -250,13 +259,15 @@ export function DataStoreProvider({ children }) {
       const savedAt = exportData.exported_at || new Date().toISOString();
 
       applyExportWindowed(exportData);
-      lastSyncRef.current = { savedAt, lastId: null };
-      setIdbMeta({ savedAt, lastId: null });
+      const salesCount = Array.isArray(exportData.sales) ? exportData.sales.length : null;
+      lastSyncRef.current = { savedAt, lastId: null, schema: DB_VERSION, salesCount };
+      setIdbMeta({ savedAt, lastId: null, schema: DB_VERSION, salesCount });
       setBootstrapped(true);
 
       // Write everything to IDB in background (doesn't block the UI)
       persistRef.current = persistExportToIdb(exportData);
       historyRef.current = null; setHistoryLoaded(false);
+      if (salesCount != null && salesCount <= FULL_HISTORY_MAX_SALES) setTimeout(() => { ensureFullHistoryRef.current?.(); }, 1500);
 
     } finally {
       setLoading(false);
@@ -345,6 +356,7 @@ export function DataStoreProvider({ children }) {
     })();
     return historyRef.current;
   }, []);
+  ensureFullHistoryRef.current = ensureFullHistory;
 
   // ── local optimistic mutations ────────────────────────────────────────────
 
@@ -357,6 +369,17 @@ export function DataStoreProvider({ children }) {
       return { ...prev, [entityType]: map };
     });
   }, []);
+
+  // Record what was just done here in the shared activity log (fire-and-forget — never blocks or undoes the change).
+  const logActivity = useCallback((changes) => {
+    try {
+      const rows = activityFor(changes, (t, id) => collectionsRef.current[t]?.get(String(id)), nextId);
+      if (!rows.length) return;
+      for (const r of rows) applyLocal('activity_log', 'create', r);
+      void pushEvents(rows.map(r => ({ entity_type: 'activity_log', operation: 'create', payload: r, local_id: r.id }))).catch(() => {});
+      void openPosDB().then(db => idbPutMany(db, 'activity_log', rows.map(r => ({ ...r, id: String(r.id) })))).catch(() => {});
+    } catch { /* logging must never break the user's action */ }
+  }, [applyLocal]);
 
   const pushEntity = useCallback(
     async (entityType, operation, payload) => {
@@ -371,6 +394,7 @@ export function DataStoreProvider({ children }) {
         void openPosDB().then(db => operation === 'delete'
           ? idbDeleteMany(db, entityType, [final.id])
           : idbPutMany(db, entityType, [{ ...final, id: String(final.id) }])).catch(() => {});
+        logActivity([{ entityType, operation, payload: final, before: snapshot }]);
       } catch (err) {
         // Restore previous state on error — don't delete entities that already existed
         if (snapshot != null) applyLocal(entityType, 'update', snapshot);
@@ -379,7 +403,7 @@ export function DataStoreProvider({ children }) {
       }
       return final;
     },
-    [applyLocal]
+    [applyLocal, logActivity]
   );
 
   const pushBatch = useCallback(
@@ -402,6 +426,7 @@ export function DataStoreProvider({ children }) {
             ? idbDeleteMany(db, e.entityType, [e.payload.id])
             : idbPutMany(db, e.entityType, [{ ...e.payload, id: String(e.payload.id) }])).catch(() => {})))
         ).catch(() => {});
+        logActivity(prepared.map((e, i) => ({ ...e, before: snapshots[i] })));
       } catch (err) {
         for (let i = 0; i < prepared.length; i++) {
           const snapshot = snapshots[i];
@@ -412,7 +437,7 @@ export function DataStoreProvider({ children }) {
       }
       return prepared.map(e => e.payload);
     },
-    [applyLocal]
+    [applyLocal, logActivity]
   );
 
   const list = useCallback((entityType) => Array.from(collections[entityType]?.values() || []), [collections]);

@@ -3,6 +3,7 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDataStore } from '../store/dataStore';
 import LoadingScreen from './LoadingScreen';
+import StaffGate from './StaffGate';
 
 export default function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -32,5 +33,5 @@ export default function ProtectedRoute({ children }) {
     return <LoadingScreen message="Loading store data…" submessage="Syncing products, customers & sales" />;
   }
 
-  return children;
+  return <StaffGate>{children}</StaffGate>;
 }

@@ -13,6 +13,7 @@ import { isActiveSale, vendorBalances, khataBalances } from '@/lib/ledger';
 import { computeWindow, buildSaleLookups, parseDate, dayKey } from '@/lib/salesMath';
 import { useAuth } from '../context/AuthContext';
 import { useDataStore } from '../store/dataStore';
+import { stockLevel, countStockLevels } from '@/lib/stockLevels';
 import { useLowStockThreshold } from '../hooks/useLowStockThreshold';
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -224,17 +225,17 @@ export default function Dashboard() {
   }, [cur]);
 
   const stock = useMemo(() => {
-    let cost = 0; let retail = 0; let out = 0; const low = [];
+    let cost = 0; let retail = 0; const lowList = [];
     for (const p of products) {
       const s = Number(p.stock) || 0;
-      if (s <= threshold) { low.push(p); if (s <= 0) out++; }
+      if (stockLevel(p, threshold) !== 'ok') lowList.push(p); // the "Running low" list: low + out, emptiest first
       if (s <= 0) continue;
       const units = p.unit_type === 'gram' ? s / 1000 : (Number(p.carton_qty) > 0 ? s / Number(p.carton_qty) : s);
       cost += Math.min(units * Math.min(Number(p.purchase_price) || 0, 50_000_000), 50_000_000);
       retail += Math.min(units * (Number(p.price) || 0), 50_000_000);
     }
-    low.sort((a, b) => (Number(a.stock) || 0) - (Number(b.stock) || 0));
-    return { cost, retail, low, out };
+    lowList.sort((a, b) => (Number(a.stock) || 0) - (Number(b.stock) || 0));
+    return { cost, retail, lowList, ...countStockLevels(products, threshold) };
   }, [products, threshold]);
 
   const receivables = useMemo(() => {
@@ -354,9 +355,9 @@ export default function Dashboard() {
           { to: '/expenses', icon: Receipt, tone: 'bg-rose-500/10 text-rose-600 dark:text-rose-400', label: 'Expenses',
             value: fmtPKR(cur.expenses), delta: <Delta now={cur.expenses} before={prev.expenses} invert />,
             sub: `Discounts given ${fmtPKR(periodFlow.cur.discounts)}` },
-          { to: '/inventory', icon: AlertTriangle, tone: stock.low.length ? 'bg-amber-500/12 text-amber-700 dark:text-amber-400' : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400', label: 'Low stock',
-            value: `${stock.low.length.toLocaleString('en-PK')} item${stock.low.length === 1 ? '' : 's'}`, delta: null,
-            sub: stock.out ? `${stock.out} out of stock · at or below ${threshold}` : `At or below ${threshold} units` },
+          { to: '/inventory', icon: AlertTriangle, tone: stock.low + stock.out ? 'bg-amber-500/12 text-amber-700 dark:text-amber-400' : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400', label: 'Low stock',
+            value: `${stock.low.toLocaleString('en-PK')} item${stock.low === 1 ? '' : 's'}`, delta: null,
+            sub: `At or below ${threshold} · ${stock.out.toLocaleString('en-PK')} out of stock${stock.oversold ? ` (${stock.oversold} oversold)` : ''}` },
         ].map((t) => (
           <Link key={t.label} to={t.to} className="group rounded-2xl border border-border/70 bg-card p-5 flex flex-col gap-3 hover:border-foreground/20 transition-colors">
             <div className="flex items-center justify-between gap-3">
@@ -474,7 +475,7 @@ export default function Dashboard() {
         </Card>
 
         <Card title="Running low" action={<CardLink to="/inventory">Inventory</CardLink>}>
-          {stock.low.length === 0 ? (
+          {stock.lowList.length === 0 ? (
             <div className="py-8 text-center">
               <p className="text-sm font-medium text-foreground">Stock looks healthy</p>
               <p className="text-xs text-muted-foreground mt-1">Nothing at or below {threshold} units.</p>
@@ -482,11 +483,11 @@ export default function Dashboard() {
           ) : (
             <>
               <p className="mb-3 text-xs text-muted-foreground">
-                {stock.low.length} product{stock.low.length === 1 ? '' : 's'} at or below {threshold}
+                {stock.low} product{stock.low === 1 ? '' : 's'} at or below {threshold}
                 {stock.out > 0 && <> · <span className="font-medium text-rose-600 dark:text-rose-400">{stock.out} out of stock</span></>}
               </p>
               <ul className="divide-y divide-border/60">
-                {stock.low.slice(0, 6).map((p) => {
+                {stock.lowList.slice(0, 6).map((p) => {
                   const s = Number(p.stock) || 0;
                   return (
                     <li key={p.id} className="flex items-center gap-3 py-2.5">

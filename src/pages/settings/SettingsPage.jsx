@@ -123,6 +123,18 @@ const MODULES = [
     on: 'bg-emerald-600', badge: 'bg-emerald-600/10 border-emerald-600/20 text-emerald-700 dark:text-emerald-400',
   },
   {
+    key: 'warranty_module_enabled', emoji: '🛡️', title: 'Warranty Claims',
+    desc: 'Track items customers bring back under warranty — shows Warranty Claims in the menu',
+    features: ['Warranty Claims page', 'Claim status & history'],
+    on: 'bg-slate-700', badge: 'bg-slate-500/10 border-slate-500/20 text-slate-700 dark:text-slate-300',
+  },
+  {
+    key: 'dms_module_enabled', emoji: '🚚', title: 'Distribution',
+    desc: 'For distributors: route book, customer pricing and recovery',
+    features: ['Route Book', 'Customer Pricing', 'Route Recovery'],
+    on: 'bg-indigo-600', badge: 'bg-indigo-600/10 border-indigo-600/20 text-indigo-700 dark:text-indigo-400',
+  },
+  {
     key: 'wholesale_module_enabled', emoji: '📦', title: 'Wholesale / Carton Sales',
     desc: 'Set pieces-per-box on products and sell by boxes + pieces in the POS',
     features: ['Pieces Per Box / Carton', 'Sell by Box + Piece', 'Wholesale Price Per Piece', 'Box Breakdown on Receipts'],

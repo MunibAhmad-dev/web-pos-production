@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useDataStore } from '../../store/dataStore';
+import { stockLevel, countStockLevels } from '@/lib/stockLevels';
 import { useToast } from '../../context/ToastContext';
 import { useLowStockThreshold } from '../../hooks/useLowStockThreshold';
 import { formatCurrency } from '../../utils/format';
@@ -73,7 +74,7 @@ function StockReportModal({ initialSearch, threshold, onClose, onSelectProduct, 
     const q = search.trim().toLowerCase();
     return allProducts.filter((p) => {
       const stock = Number(p.stock || 0);
-      const matchStatus = status === 'out' ? stock <= 0 : (stock > 0 && stock < threshold);
+      const matchStatus = status === 'out' ? stock <= 0 : (stock > 0 && stock <= threshold);
       if (!matchStatus) return false;
       if (!q) return true;
       return (
@@ -213,8 +214,7 @@ export default function InventoryPage() {
 
   // ── Derived stats ──────────────────────────────────────────────────────────
   const prodStats = useMemo(() => {
-    const lowStock = allProducts.filter((p) => Number(p.stock || 0) > 0 && Number(p.stock || 0) < threshold).length;
-    const outOfStock = allProducts.filter((p) => Number(p.stock || 0) <= 0).length;
+    const { low: lowStock, out: outOfStock } = countStockLevels(allProducts, threshold);
     // gram products track stock in grams; convert to kg so the total is meaningful
     const totalStock = allProducts.reduce((sum, p) => {
       const s = Number(p.stock || 0);
@@ -263,7 +263,7 @@ export default function InventoryPage() {
     return items;
   }, [allProducts, searchTerm, sortBy]);
 
-  const lowStockItems = filteredProducts.filter((p) => (p.stock || 0) < threshold && (p.stock || 0) > 0);
+  const lowStockItems = filteredProducts.filter((p) => stockLevel(p, threshold) === 'low');
 
   const { paged: pagedInventory, page: invPage, pageCount: invPageCount, setPage: setInvPage } = usePagination(filteredProducts, 50);
 
@@ -373,7 +373,7 @@ export default function InventoryPage() {
                 const storeName = allSettings?.[0]?.store_name || allSettings?.[0]?.business_name || 'My Store';
                 const rows = filteredProducts.map((p) => {
                   const stock = Number(p.stock || 0);
-                  const stockClass = stock <= 0 ? 'out' : stock < threshold ? 'low' : 'ok';
+                  const stockClass = stock <= 0 ? 'out' : stock <= threshold ? 'low' : 'ok';
                   return `<tr>
                     <td>${p.name || '—'}</td>
                     <td>${p.category || '—'}</td>
@@ -431,7 +431,7 @@ export default function InventoryPage() {
             <motion.div variants={fadeUp} initial="hidden" animate="visible" custom={2}>
               <StatCard
                 icon={AlertTriangle} label="Low Stock" value={prodStats.lowStock.toLocaleString()}
-                sub="Below threshold"
+                sub={`At or below ${threshold}`}
                 tint={{ icon: 'text-amber-500', bg: 'bg-amber-500/10', spark: '#f59e0b' }}
               />
             </motion.div>

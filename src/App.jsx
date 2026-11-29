@@ -47,6 +47,9 @@ import RegisterHistoryPage from './pages/finance/RegisterHistoryPage';
 import VendorReportsPage from './pages/vendors/VendorReportsPage';
 import RepairsPage from './pages/repairs/RepairsPage';
 import AboutPage from './pages/AboutPage';
+import ActivityPage from './pages/ActivityPage';
+import DashboardGate from './components/DashboardGate';
+import SubscriptionPage from './pages/SubscriptionPage';
 import ManufacturingLogin from './pages/manufacturing/ManufacturingLogin';
 import ManufacturingRegister from './pages/manufacturing/ManufacturingRegister';
 import ManufacturingPendingApproval from './pages/manufacturing/ManufacturingPendingApproval';
@@ -123,7 +126,7 @@ export default function App() {
                     </ProtectedRoute>
                   }
                 >
-                  <Route path="/dashboard" element={<Dashboard />} />
+                  <Route path="/dashboard" element={<DashboardGate><Dashboard /></DashboardGate>} />
                   <Route path="/sales" element={<POSPage />} />
                   <Route path="/sales/history" element={<Navigate to="/transactions" replace />} />
                   <Route path="/products" element={<ProductsPage />} />
@@ -155,6 +158,8 @@ export default function App() {
                   <Route path="/vendor-reports" element={<VendorReportsPage />} />
                   <Route path="/repairs" element={<RepairsPage />} />
                   <Route path="/about" element={<AboutPage />} />
+                  <Route path="/activity" element={<ActivityPage />} />
+                  <Route path="/subscription" element={<SubscriptionPage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                 </Route>
 

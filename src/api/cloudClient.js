@@ -19,7 +19,9 @@ cloudApi.interceptors.request.use((config) => {
 cloudApi.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    // A staff password check is not the shop's session — never sign the shop out because of it.
+    const isStaffCheck = String(error.config?.url || '').includes('/instances/staff');
+    if (error.response?.status === 401 && !isStaffCheck) {
       localStorage.removeItem('shop_api_key');
       localStorage.removeItem('shop_session');
       if (!window.location.pathname.startsWith('/login')) {

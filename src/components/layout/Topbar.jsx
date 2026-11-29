@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
-import { Menu, LogOut, Settings, Search, Bell, Package, AlertTriangle, BellRing, ChevronDown, Sun, Moon, Monitor, Info, Clock } from 'lucide-react';
+import { Menu, LogOut, Settings, Search, Bell, Package, AlertTriangle, BellRing, ChevronDown, Sun, Moon, Monitor, Info, Clock, ListChecks, UserRoundCog } from 'lucide-react';
+import { getCurrentStaff, onStaffChange, setCurrentStaff } from '@/lib/staff';
 import { useTheme } from 'next-themes';
 import { Link } from 'react-router-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -203,7 +204,9 @@ function ThemeChoice() {
 function ProfileMenu() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const name = user?.owner_name || user?.store_name || 'Account';
+  const [staff, setStaff] = useState(getCurrentStaff);
+  useEffect(() => onStaffChange(setStaff), []);
+  const name = staff?.full_name || user?.owner_name || user?.store_name || 'Account';
   const days = typeof user?.days_remaining === 'number' ? user.days_remaining : null;
   return (
     <DropdownMenu>
@@ -219,7 +222,7 @@ function ProfileMenu() {
             </Avatar>
             <span className="hidden min-w-0 text-left xl:block">
               <span className="block max-w-[140px] truncate text-[13px] font-semibold leading-tight text-foreground">{name}</span>
-              <span className="block max-w-[140px] truncate text-[11px] leading-tight text-muted-foreground">{user?.store_name || 'Owner'}</span>
+              <span className="block max-w-[140px] truncate text-[11px] capitalize leading-tight text-muted-foreground">{staff ? `${staff.role} · signed in` : (user?.store_name || 'Owner')}</span>
             </span>
             <ChevronDown size={14} className="hidden text-muted-foreground sm:block" />
           </button>
@@ -232,7 +235,7 @@ function ProfileMenu() {
           </Avatar>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-foreground">{name}</p>
-            <p className="truncate text-xs text-muted-foreground">{user?.store_name}</p>
+            <p className="truncate text-xs text-muted-foreground">{staff ? <span className="capitalize">{staff.role} · </span> : null}{user?.store_name}</p>
             {user?.mobile && <p className="truncate text-xs text-muted-foreground tabular-nums">{user.mobile}</p>}
           </div>
         </div>
@@ -254,6 +257,14 @@ function ProfileMenu() {
         <DropdownMenuItem onClick={() => navigate('/about')} className="h-8 px-2">
           <Info /> About OsaTech
         </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => navigate('/activity')} className="h-8 px-2">
+          <ListChecks /> Activity log
+        </DropdownMenuItem>
+        {staff && (
+          <DropdownMenuItem onClick={() => setCurrentStaff(null)} className="h-8 px-2">
+            <UserRoundCog /> Switch user
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={logout} variant="destructive" className="h-8 px-2">
           <LogOut /> Sign out

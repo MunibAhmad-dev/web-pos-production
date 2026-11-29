@@ -24,6 +24,8 @@ import {
   Shield,
   Info,
   Wrench,
+  ListChecks,
+  KeyRound,
 } from 'lucide-react';
 
 // Pages that live inside another screen (Wholesale price list → Products, Vendor reports → Vendors,
@@ -49,7 +51,7 @@ export const navGroups = [
       { to: '/vendors', label: 'Vendors', icon: Truck },
       { to: '/purchases', label: 'Purchases / POs', icon: ClipboardList },
       { to: '/returns', label: 'Returns', icon: Undo2 },
-      { to: '/warranty', label: 'Warranty Claims', icon: ShieldAlert },
+      { to: '/warranty', label: 'Warranty Claims', icon: ShieldAlert, when: 'warranty' },
     ],
   },
   {
@@ -92,6 +94,8 @@ export const navGroups = [
     placement: 'footer',
     items: [
       { to: '/settings', label: 'Settings', icon: Settings },
+      { to: '/activity', label: 'Activity log', icon: ListChecks },
+      { to: '/subscription', label: 'Subscription', icon: KeyRound },
       { to: '/about', label: 'About', icon: Info },
     ],
   },

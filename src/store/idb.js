@@ -13,7 +13,7 @@
  */
 
 const DB_NAME    = 'osatech_pos';
-const DB_VERSION = 5; // 5: adds settings + product_batch stores
+export const DB_VERSION = 6; // 5: adds settings + product_batch stores · 6: activity_log
 
 export const WINDOW_DAYS = 60;
 
@@ -45,6 +45,8 @@ export const ALL_IDB_TYPES = [
   // Shop settings (module switches etc.) — without a store they were lost after the first reload.
   'settings',
   'product_batch',
+  // Who did what (desktop + web) — the Activity page.
+  'activity_log',
 ];
 
 // ── DB lifecycle ──────────────────────────────────────────────────────────────

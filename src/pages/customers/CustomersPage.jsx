@@ -9,6 +9,7 @@ import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import CustomerFormModal from '../../components/customers/CustomerFormModal';
+import DesktopPartyList from '../../components/people/DesktopPartyList';
 import CustomerKhataPanel from '../../components/customers/CustomerKhataPanel';
 import EditSaleModal from '../../components/sales/EditSaleModal';
 import { useSaleRows, useSaleActions, ReturnDialog, CancelSaleDialog, qtyFmt } from '../../components/sales/saleActions';
@@ -413,6 +414,8 @@ export default function CustomersPage() {
       && (filter === 'all' || (filter === 'owing' ? c.balance > 0.5 : filter === 'credit' ? c.balance < -0.5 : Math.abs(c.balance) <= 0.5)));
   }, [rows, search, filter]);
   const open = rows.find((c) => String(c.id) === String(openId));
+  // Desktop list order: stored bill balance (high first), then name; the badge adds open custom bills.
+  const desktopOrder = useMemo(() => [...rows].sort((x, y) => (Number(y.outstanding_balance) || 0) - (Number(x.outstanding_balance) || 0) || String(x.name || '').localeCompare(String(y.name || ''))), [rows]);
 
   const saveCustomer = async (form) => {
     const now = localStamp(); const name = String(form.name || '').trim();
@@ -449,22 +452,19 @@ export default function CustomersPage() {
         <CustomerAccount key={open.id} customer={open} onBack={() => setOpenId(null)} onEdit={() => { setEditing(open); setFormOpen(true); }} onDelete={() => setDeleting(open)} />
       ) : (
         <>
-          <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h1 className="font-display text-[26px] leading-tight font-extrabold tracking-tight text-foreground">Customers</h1>
-              <p className="mt-0.5 text-sm text-muted-foreground">{counts.all.toLocaleString('en-PK')} customer{counts.all === 1 ? '' : 's'}{counts.owing > 0 && <> · <span className="text-amber-700 dark:text-amber-400 font-medium">{counts.owing} owe you {rs(receivable)}</span></>}</p>
-            </div>
-            <div className="flex gap-2">
-              <Link to="/route-book" className="h-10 px-3.5 rounded-xl border border-border bg-card text-sm font-medium inline-flex items-center gap-2 hover:bg-muted"><MapPinned size={15} /> <span className="hidden sm:inline">Route book</span><span className="sm:hidden">Routes</span></Link>
-              <Link to="/payment-reminders" className="h-10 px-3.5 rounded-xl border border-border bg-card text-sm font-medium inline-flex items-center gap-2 hover:bg-muted"><BellRing size={15} /> Reminders</Link>
-              <button type="button" onClick={() => { setEditing(null); setFormOpen(true); }} className="ml-auto sm:ml-0 h-10 px-4 rounded-xl bg-primary text-primary-foreground text-sm font-semibold inline-flex items-center gap-2 shadow-sm hover:opacity-95"><Plus size={16} /> Add<span className="hidden sm:inline"> customer</span></button>
-            </div>
-          </header>
-          <PeopleList rows={filtered} columns={columns} search={search} onSearch={setSearch}
-            filters={[['all', 'All', counts.all], ['owing', 'Owe you', counts.owing], ['credit', 'In credit', counts.credit], ['settled', 'Settled', counts.settled]]}
-            filter={filter} onFilter={setFilter} onOpen={(r) => setOpenId(r.id)} defaultSort={{ key: 'balance', dir: 'desc' }}
-            emptyIcon={Users} emptyTitle={customers.length ? 'No customer matches' : 'No customers yet'} emptyHint={customers.length ? 'Try another search or filter.' : 'Add your first customer to start tracking udhaar.'}
-            searchPlaceholder="Search name, phone or area" />
+          <DesktopPartyList kind="customer" icon={Users} title="Customers"
+            subtitle={`${counts.all.toLocaleString('en-PK')} total customers`}
+            rows={desktopOrder}
+            onOpen={(r) => setOpenId(r.id)}
+            onEdit={(r) => { setEditing(customers.find((c) => String(c.id) === String(r.id)) || r); setFormOpen(true); }}
+            onDelete={(r) => setDeleting(r)}
+            emptyTitle={customers.length ? 'No customer matches' : 'No customers yet'}
+            emptyHint={customers.length ? 'Try another search.' : 'Click "New Customer" to get started'}
+            actions={<>
+              <Link to="/payment-reminders" className="inline-flex h-10 items-center gap-2 rounded-xl border border-amber-500/30 bg-background px-4 text-sm font-medium text-amber-700 shadow-sm hover:bg-amber-500/10 dark:text-amber-400"><BellRing size={15} /> Reminders</Link>
+              <Link to="/route-book" className="inline-flex h-10 items-center gap-2 rounded-xl border border-violet-500/30 bg-background px-4 text-sm font-medium text-violet-600 shadow-sm hover:bg-violet-500/10 dark:text-violet-400"><MapPinned size={15} /> Route Book</Link>
+              <button type="button" onClick={() => { setEditing(null); setFormOpen(true); }} className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm hover:opacity-95"><Plus size={16} /> New Customer</button>
+            </>} />
         </>
       )}
 
