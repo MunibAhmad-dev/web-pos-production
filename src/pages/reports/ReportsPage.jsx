@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { billNumberOf } from '../../utils/receipt';
 import { motion } from 'framer-motion';
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, AreaChart, Area,
@@ -287,7 +288,7 @@ export default function ReportsPage() {
               {sales.map((s) => (
                 <div key={s.id} className="flex items-center justify-between px-5 py-3 hover:bg-muted/20 transition-colors">
                   <div>
-                    <p className="text-xs font-bold font-mono text-muted-foreground">INV-{String(s.id).slice(-6)}</p>
+                    <p className="text-xs font-bold font-mono text-muted-foreground">INV-{billNumberOf(s)}</p>
                     <p className="text-sm font-semibold">{customerById.get(String(s.customer_id))?.name || 'Walk-in'}</p>
                   </div>
                   <div className="text-right">

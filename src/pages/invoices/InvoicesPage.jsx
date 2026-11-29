@@ -128,7 +128,7 @@ function InvoiceDocument({ row, store }) {
               {row.lines.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-xs text-zinc-500">Item lines for this bill haven’t synced to the web yet.</td></tr>}
               {row.lines.map((it) => (
                 <tr key={it.id}>
-                  <td className="py-2.5 pr-2">{it.product_name}{it.returnedQty > 0 && <span className="ml-2 rounded bg-zinc-100 px-1.5 py-px text-[10px] font-semibold text-zinc-600 tabular-nums">{qtyFmt(it.returnedQty)} returned</span>}<span className="block sm:hidden text-[11px] text-zinc-500 tabular-nums">{it.view.rate} each</span></td>
+                  <td className="py-2.5 pr-2">{it.product_name}{isSale && !it.product_id && <span title="Typed by hand with Custom Item — not linked to a product, so stock was not reduced" className="ml-2 rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold text-amber-700">Custom item</span>}{it.returnedQty > 0 && <span className="ml-2 rounded bg-zinc-100 px-1.5 py-px text-[10px] font-semibold text-zinc-600 tabular-nums">{qtyFmt(it.returnedQty)} returned</span>}<span className="block sm:hidden text-[11px] text-zinc-500 tabular-nums">{it.view.rate} each</span></td>
                   <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">{it.view.qty}</td>
                   <td className="hidden sm:table-cell py-2.5 px-2 text-right tabular-nums whitespace-nowrap text-zinc-600">{it.view.rate}</td>
                   <td className="py-2.5 text-right tabular-nums whitespace-nowrap font-medium">{rs(it.view.amount)}</td>

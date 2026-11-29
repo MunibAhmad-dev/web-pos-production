@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { billNumberOf } from '../../utils/receipt';
 import { Plus, Minus, Trash2 } from 'lucide-react';
 import Modal from '../ui/Modal';
 import Button from '@/components/ui/action-button';
@@ -87,7 +88,7 @@ export default function EditSaleModal({ open, onClose, sale, items, products, on
     <Modal
       open={open}
       onClose={onClose}
-      title={`Edit INV-${String(sale.id).slice(-6)}`}
+      title={`Edit INV-${billNumberOf(sale)}`}
       width="max-w-lg"
       footer={
         <>

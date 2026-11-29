@@ -33,6 +33,30 @@ export const fmtPKR = (n) => {
  * Same invoice number the desktop app prints: INV-<year><day-of-year>-<last 6 digits of the id>.
  * Desktop dates ("YYYY-MM-DD HH:MM:SS" or "DD/MM/YYYY") are read as local time.
  */
+// Bill numbers — same rule as the desktop app: a bill's own number (invoice_no) when it has one,
+// else the last 6 digits of its id (what older bills already carry on paper).
+const invoiceNos = new Map();
+export function registerInvoiceNumber(id, invoiceNo) {
+  if (id == null || invoiceNo == null || !Number.isFinite(Number(invoiceNo))) return;
+  invoiceNos.set(String(id), Number(invoiceNo));
+}
+const last6 = (id) => { const s = String(id ?? '').trim(); return s.length > 6 ? s.slice(-6) : s; };
+/** The number printed on a bill (no prefix): its invoice_no, else the id's last 6 digits. */
+export function billNumberOf(saleOrId) {
+  if (saleOrId && typeof saleOrId === 'object') {
+    if (saleOrId.invoice_no != null) return String(saleOrId.invoice_no);
+    saleOrId = saleOrId.id;
+  }
+  const known = invoiceNos.get(String(saleOrId));
+  return known != null ? String(known) : last6(saleOrId);
+}
+/** Next bill number for a new bill: highest number among the bills we know + 1 (desktop does the same). */
+export function nextInvoiceNumber(sales = []) {
+  let max = 0;
+  for (const s of sales) { const n = Number(billNumberOf(s)); if (Number.isFinite(n) && n > max) max = n; }
+  return max + 1;
+}
+
 export function formatInvoiceId(id, dateString) {
   let d = null;
   if (typeof dateString === 'string') {
@@ -45,7 +69,8 @@ export function formatInvoiceId(id, dateString) {
   const doy = Math.floor((new Date(base.getFullYear(), base.getMonth(), base.getDate()) - new Date(base.getFullYear(), 0, 0)) / 86400000);
   const numericId = Number(id);
   const raw = Number.isFinite(numericId) ? String(Math.max(0, Math.trunc(numericId))) : String(id ?? '').trim();
-  const idPart = raw.length > 6 ? raw.slice(-6) : raw;
+  const known = invoiceNos.get(raw);
+  const idPart = known != null ? String(known) : raw.length > 6 ? raw.slice(-6) : raw;
   return `INV-${base.getFullYear()}${doy}-${idPart || '0'}`;
 }
 

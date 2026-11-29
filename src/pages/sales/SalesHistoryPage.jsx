@@ -1,4 +1,5 @@
 import { useMemo, useState, useCallback } from 'react';
+import { billNumberOf } from '../../utils/receipt';
 import { Eye, Ban, Pencil, ChevronDown, Clock, Download, FileText, RefreshCw, History } from 'lucide-react';
 import { useDataStore } from '../../store/dataStore';
 import { WINDOW_DAYS } from '../../store/idb';
@@ -28,7 +29,7 @@ async function exportSalesPDF(sales, customerById, itemsBySale, storeName = 'Sto
     const cancelled = isCancelled(s);
     return `<tr style="border-bottom:1px solid #f3f4f6;${cancelled ? 'opacity:.55' : i % 2 !== 0 ? 'background:#f9fafb' : ''}">
       <td style="padding:7px 8px;font-size:11px;text-align:center;color:#6b7280">${i + 1}</td>
-      <td style="padding:7px 8px;font-weight:700;font-size:11px;font-family:monospace">INV-${String(s.id).slice(-6).toUpperCase()}</td>
+      <td style="padding:7px 8px;font-weight:700;font-size:11px;font-family:monospace">INV-${billNumberOf(s)}</td>
       <td style="padding:7px 8px;font-size:11px">${cust}</td>
       <td style="padding:7px 8px;font-size:11px;text-align:center">${items}</td>
       <td style="padding:7px 8px;font-size:11px;text-align:right;color:#374151">${Number(s.subtotal || 0).toLocaleString()}</td>
@@ -262,7 +263,7 @@ export default function SalesHistoryPage() {
       header: 'Invoice',
       render: (s) => (
         <span className="flex items-center gap-1.5 font-medium text-ink">
-          INV-{String(s.id).slice(-6)}
+          INV-{billNumberOf(s)}
           {s.edited_at && <Badge tone="orange">Edited</Badge>}
         </span>
       ),

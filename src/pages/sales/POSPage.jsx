@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useDataStore } from '../../store/dataStore';
+import { nextInvoiceNumber, registerInvoiceNumber } from '../../utils/receipt';
 import { useToast } from '../../context/ToastContext';
 import { useLowStockThreshold } from '../../hooks/useLowStockThreshold';
 import { useStoreFeatures } from '../../hooks/useStoreFeatures';
@@ -44,10 +45,10 @@ function localStamp(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
-/** Same invoice number the desktop prints: INV-<year><day-of-year>-<last 6 of id>. */
-function invoiceNo(id, d = new Date()) {
+/** Same invoice number the desktop prints: INV-<year><day-of-year>-<bill number>. */
+function invoiceNo(no, d = new Date()) {
   const doy = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000);
-  const s = String(id); return `INV-${d.getFullYear()}${doy}-${s.length > 6 ? s.slice(-6) : s}`;
+  return `INV-${d.getFullYear()}${doy}-${no}`;
 }
 
 function lineMode(p, wholesaleOn) {
@@ -395,6 +396,9 @@ export default function POSPage() {
     const nowDate = new Date();
     const now = localStamp(nowDate);
     const saleId = nextId();
+    // One numbering for desktop and web: the next bill number after the highest one we know.
+    const billNo = nextInvoiceNumber(list('sale'));
+    registerInvoiceNumber(saleId, billNo);
     const paid = Math.min(Math.max(0, amountPaid), total);
     const due = Math.max(0, Math.round((total - paid) * 100) / 100);
 
@@ -420,6 +424,7 @@ export default function POSPage() {
 
     const sale = {
       id: saleId,
+      invoice_no: billNo,
       customer_id: cid ? Number(cid) : null,
       subtotal: Math.round(subtotal * 100) / 100,
       discount: Math.round(discountAmount * 100) / 100,
@@ -444,13 +449,13 @@ export default function POSPage() {
     if (paid > 0 && accountId) {
       events.push({ entityType: 'account_txn', operation: 'create', payload: {
         id: nextId(), account_id: Number(accountId), type: 'in', amount: paid, category: 'sale',
-        note: `Sale payment received — Sale #${saleId}`, date_created: now,
+        note: `Sale payment received — ${invoiceNo(billNo, nowDate)}`, date_created: now,
       } });
     }
     if (cid && paid > 0) {
       events.push({ entityType: 'customer_payment', operation: 'create', payload: {
         id: nextId(), customer_id: Number(cid), amount: paid, sale_id: saleId,
-        notes: `Payment for Sale #${saleId}`, payment_method: paymentMethod, date_added: now,
+        notes: `Payment for ${invoiceNo(billNo, nowDate)}`, payment_method: paymentMethod, date_added: now,
       } });
     }
     for (const l of cart) {
@@ -470,7 +475,7 @@ export default function POSPage() {
     const c = cid ? customers.find((x) => String(x.id) === String(cid)) : null;
     setReceiptSale({
       saleId,
-      invoiceNo: invoiceNo(saleId, nowDate),
+      invoiceNo: invoiceNo(billNo, nowDate),
       createdAt: nowDate.toISOString(),
       items: items.map((p, i) => {
         const l = cart[i];
