@@ -12,6 +12,7 @@ import { isCancelled, saleStatus, buildSaleRefundTxn } from '@/lib/ledger';
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { formatCurrency } from '../../utils/format';
+import { formatInvoiceId } from '../../utils/receipt';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const fmtPKR = (n) => 'PKR ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
@@ -82,7 +83,7 @@ function ReturnRow({ ret, type, getItems, customerById, vendorById, saleById, pu
   const partyName = isSale
     ? (customerById.get(String(saleById.get(String(ret.sale_id))?.customer_id))?.name || 'Walk-in Customer')
     : (ret.vendor_id ? vendorById.get(String(ret.vendor_id))?.name || 'Unknown Vendor' : 'Unknown Vendor');
-  const refNum = isSale ? `Sale #${ret.sale_id}` : `PO #${ret.purchase_id}`;
+  const refNum = isSale ? formatInvoiceId(ret.sale_id, saleById.get(String(ret.sale_id))?.date_created) : `PO #${ret.purchase_id}`;
   const amount = Number(ret.total_returned || ret.total || 0);
 
   return (
@@ -372,7 +373,7 @@ export default function ReturnsPage() {
                   {(formTab === 'sale' ? returnableSales : returnablePurchases).map((doc) => (
                     <option key={doc.id} value={doc.id}>
                       {formTab === 'sale'
-                        ? `Sale #${doc.id} — ${customerById.get(String(doc.customer_id))?.name || 'Walk-in'} — ${fmtPKR(doc.total)}`
+                        ? `${formatInvoiceId(doc.id, doc.date_created)} — ${customerById.get(String(doc.customer_id))?.name || 'Walk-in'} — ${fmtPKR(doc.total)}`
                         : `PO #${doc.id} — ${vendorById.get(String(doc.vendor_id))?.name || 'Unknown'} — ${fmtPKR(doc.grand_total || doc.total || 0)}`}
                     </option>
                   ))}

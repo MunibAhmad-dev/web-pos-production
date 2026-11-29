@@ -86,6 +86,9 @@ export function DataStoreProvider({ children }) {
   const [bootstrapped, setBootstrapped] = useState(false);
   const [loading, setLoading]           = useState(false);
   const lastSyncRef = useRef(null);
+  const persistRef = useRef(null);   // background save of the full export into IDB
+  const historyRef = useRef(null);   // ensureFullHistory() in flight / done
+  const [historyLoaded, setHistoryLoaded] = useState(false);
 
   // Clean up legacy localStorage cache on first mount
   useEffect(() => { cleanLegacyCache(); }, []);
@@ -252,7 +255,8 @@ export function DataStoreProvider({ children }) {
       setBootstrapped(true);
 
       // Write everything to IDB in background (doesn't block the UI)
-      void persistExportToIdb(exportData);
+      persistRef.current = persistExportToIdb(exportData);
+      historyRef.current = null; setHistoryLoaded(false);
 
     } finally {
       setLoading(false);
@@ -304,6 +308,42 @@ export function DataStoreProvider({ children }) {
 
       return olderSales.length;
     } catch { return 0; }
+  }, []);
+
+  /**
+   * Bring every older record (bills, lines, returns, expenses… beyond the 60-day window kept in
+   * memory) into the store, for pages that show all-time or long-period totals — Balance Sheet,
+   * Reports for a year / custom range. Reads the browser's saved copy (IDB); records already in
+   * memory are newer and are never overwritten. Falls back to a fresh download if IDB is empty.
+   */
+  const ensureFullHistory = useCallback(() => {
+    if (historyRef.current) return historyRef.current;
+    historyRef.current = (async () => {
+      try { await persistRef.current; } catch { /* ignore */ }
+      const loaded = {};
+      try {
+        const db = await openPosDB();
+        for (const t of WINDOWED_TYPES) loaded[t] = await idbGetAll(db, t).catch(() => []);
+      } catch { /* IDB unavailable */ }
+      if (!Object.values(loaded).some((rows) => rows?.length)) {
+        try {
+          const { data } = await cloudApi.get('/instances/export');
+          for (const [plural, singular] of Object.entries(PLURAL_TO_SINGULAR)) if (WINDOWED_TYPES.has(singular) && Array.isArray(data[plural])) loaded[singular] = data[plural];
+        } catch { /* offline — keep what we have */ }
+      }
+      setCollections((prev) => {
+        const next = { ...prev };
+        for (const [t, rows] of Object.entries(loaded)) {
+          if (!rows?.length) continue;
+          const m = new Map(prev[t]);
+          for (const r of rows) if (r?.id != null && !m.has(String(r.id))) m.set(String(r.id), r);
+          next[t] = m;
+        }
+        return next;
+      });
+      setHistoryLoaded(true);
+    })();
+    return historyRef.current;
   }, []);
 
   // ── local optimistic mutations ────────────────────────────────────────────
@@ -388,7 +428,7 @@ export function DataStoreProvider({ children }) {
       bootstrap, refresh,
       pushEntity, pushBatch,
       list, get, nextId,
-      loadOlderSales,
+      loadOlderSales, ensureFullHistory, historyLoaded,
     }}>
       {children}
     </DataStoreContext.Provider>

@@ -12,6 +12,11 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { formatCurrency, formatDate } from '../../utils/format';
 import { cn } from '@/lib/utils';
 
+import { localStamp } from '@/lib/customerAccount';
+// Desktop expenses carry date_added / title / notes; web-made ones also have date_created / description.
+const expDate = (e) => e.date_added || e.date_created || e.date || null;
+const expText = (e) => e.description || e.title || e.notes || '';
+
 /* ─── Animations ──────────────────────────────────────────────────────────── */
 const fadeUp = {
   hidden: { opacity: 0, y: 16 },
@@ -98,12 +103,12 @@ export default function ExpensesPage() {
 
   /* ── Data ── */
   const allExpenses = useMemo(
-    () => list('expense').slice().sort((a, b) => new Date(b.date_created || 0) - new Date(a.date_created || 0)),
+    () => list('expense').slice().sort((a, b) => new Date(expDate(b) || 0) - new Date(expDate(a) || 0)),
     [list],
   );
 
   const expenses = useMemo(
-    () => allExpenses.filter(e => isInRange(e.date_created, dateFilter, fromDate, toDate)),
+    () => allExpenses.filter(e => isInRange(expDate(e), dateFilter, fromDate, toDate)),
     [allExpenses, dateFilter, fromDate, toDate],
   );
 
@@ -114,7 +119,7 @@ export default function ExpensesPage() {
   const currentMonthTotal = useMemo(
     () => allExpenses
       .filter(e => {
-        const d = new Date(e.date_created || 0);
+        const d = new Date(expDate(e) || 0);
         return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
       })
       .reduce((s, e) => s + Number(e.amount || 0), 0),
@@ -155,9 +160,13 @@ export default function ExpensesPage() {
       await pushEntity('expense', 'create', {
         category:       category.trim() || 'Misc',
         description:    description.trim(),
+        // desktop columns, so the expense shows (with its text and date) on the counter PC too
+        title:          description.trim() || category.trim() || 'Expense',
+        notes:          description.trim(),
         amount:         amt,
         payment_method: paymentMethod,
-        date_created:   new Date().toISOString(),
+        date_added:     localStamp(),
+        date_created:   localStamp(),
       });
       showToast('Expense added');
       setShowAdd(false);
@@ -488,8 +497,8 @@ export default function ExpensesPage() {
               const allSettings = list('settings');
               const storeName = allSettings?.[0]?.store_name || allSettings?.[0]?.business_name || 'My Store';
               const rows = expenses.map((e) => `<tr>
-                <td>${formatDate(e.date_created)}</td>
-                <td>${e.description || '—'}</td>
+                <td>${formatDate(expDate(e))}</td>
+                <td>${expText(e) || '—'}</td>
                 <td>${e.category || 'Uncategorized'}</td>
                 <td>${e.payment_method || 'cash'}</td>
                 <td class="num">PKR ${Math.round(Number(e.amount || 0)).toLocaleString('en-PK')}</td>
@@ -561,11 +570,11 @@ export default function ExpensesPage() {
                     <div className="flex items-center gap-1.5">
                       <CalendarDays size={12} className="text-muted-foreground/50 flex-shrink-0" />
                       <span className="font-mono text-xs text-muted-foreground">
-                        {formatDate(e.date_created)}
+                        {formatDate(expDate(e))}
                       </span>
                     </div>
                     <div className="min-w-0 flex-1">
-                      <span className="font-semibold text-sm truncate block">{e.description || '—'}</span>
+                      <span className="font-semibold text-sm truncate block">{expText(e) || '—'}</span>
                       {/* Mobile: show category inline */}
                       <span className={cn('sm:hidden inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[10px] font-medium', catStyle.pill)}>
                         <span className={cn('w-1 h-1 rounded-full', catStyle.dot)} />
@@ -630,7 +639,7 @@ export default function ExpensesPage() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
         title="Delete expense"
-        description={`Remove "${deleteTarget?.description || 'this expense'}" (${formatCurrency(deleteTarget?.amount)})? This cannot be undone.`}
+        description={`Remove "${(deleteTarget && expText(deleteTarget)) || 'this expense'}" (${formatCurrency(deleteTarget?.amount)})? This cannot be undone.`}
         confirmLabel="Delete"
         danger
       />

@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { billNumberOf } from '../../utils/receipt';
+import { useEffect, useMemo, useState } from 'react';
+import { computeWindow, buildSaleLookups, salesInWindow, parseDate, dayKey } from '@/lib/salesMath';
+import { formatInvoiceId } from '../../utils/receipt';
 import { motion } from 'framer-motion';
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, AreaChart, Area,
@@ -46,83 +47,49 @@ function periodRange(period, from, to) {
 }
 
 export default function ReportsPage() {
-  const { list } = useDataStore();
+  const { list, ensureFullHistory } = useDataStore();
   const [period, setPeriod] = useState('month');
+  // Year / custom ranges can reach past the 60 days kept in memory — load the older records first.
+  useEffect(() => { if (period === 'year' || period === 'custom') ensureFullHistory?.(); }, [period, ensureFullHistory]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
 
   const allSales = list('sale');
   const saleItems = list('sale_item');
+  const saleReturns = list('sale_return');
+  const saleReturnItems = list('sale_return_item');
   const expenses = list('expense');
   const customerById = useMemo(() => new Map(list('customer').map((c) => [String(c.id), c])), [list]);
 
   const { start: rangeStart, end: rangeEnd } = useMemo(() => periodRange(period, from, to), [period, from, to]);
+  const lookups = useMemo(() => buildSaleLookups(saleItems, saleReturns, saleReturnItems), [saleItems, saleReturns, saleReturnItems]);
+  // Same calculation as the Dashboard (and the desktop): active bills, after returns, kept quantities only.
+  const win = useMemo(() => computeWindow({ start: rangeStart || new Date(0), end: rangeEnd || new Date(8.64e15), sales: allSales, expenses, byHour: false, ...lookups }),
+    [rangeStart, rangeEnd, allSales, expenses, lookups]);
+  const sales = useMemo(() => salesInWindow(allSales, rangeStart, rangeEnd), [allSales, rangeStart, rangeEnd]);
 
-  const sales = useMemo(() => {
-    return allSales
-      .filter((s) => s.status === 'Completed')
-      .filter((s) => {
-        if (!s.date_created) return true;
-        const d = new Date(String(s.date_created).replace(' ', 'T'));
-        if (rangeStart && d < rangeStart) return false;
-        if (rangeEnd   && d > rangeEnd)   return false;
-        return true;
-      })
-      .sort((a, b) => new Date(b.date_created || 0) - new Date(a.date_created || 0));
-  }, [allSales, rangeStart, rangeEnd]);
-
-  const saleIds = useMemo(() => new Set(sales.map((s) => String(s.id))), [sales]);
-  const itemsInRange = useMemo(() => saleItems.filter((i) => saleIds.has(String(i.sale_id))), [saleItems, saleIds]);
-
-  const totalRevenue = sales.reduce((sum, s) => sum + Number(s.total || 0), 0);
-  const totalProfit = itemsInRange.reduce((sum, i) => sum + (Number(i.price || 0) - Number(i.purchase_price || 0)) * Number(i.quantity || 0), 0);
+  const totalRevenue = win.revenue;
+  const totalProfit = win.gross;
   const margin = totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0;
 
-  const topProducts = useMemo(() => {
-    const map = new Map();
-    for (const i of itemsInRange) {
-      const key = String(i.product_id ?? i.product_name);
-      const entry = map.get(key) || { name: i.product_name, qtySold: 0, revenue: 0, profit: 0 };
-      entry.qtySold += Number(i.quantity || 0);
-      entry.revenue += Number(i.price || 0) * Number(i.quantity || 0);
-      entry.profit += (Number(i.price || 0) - Number(i.purchase_price || 0)) * Number(i.quantity || 0);
-      map.set(key, entry);
-    }
-    return Array.from(map.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 10);
-  }, [itemsInRange]);
+  const topProducts = useMemo(() => [...win.productSales.values()]
+    .map((p) => ({ name: p.name, qtySold: p.qty, revenue: p.revenue, profit: p.profit }))
+    .sort((a, b) => b.revenue - a.revenue).slice(0, 10), [win]);
 
   const pnl = useMemo(() => {
-    const dayOf = new Map(sales.map((s) => [String(s.id), String(s.date_created || '').slice(0, 10)]));
-    const revenueByDay = {};
-    const cogsByDay = {};
-    for (const s of sales) {
-      const day = String(s.date_created || '').slice(0, 10);
-      if (!day) continue;
-      revenueByDay[day] = (revenueByDay[day] || 0) + Number(s.total || 0);
-    }
-    for (const i of itemsInRange) {
-      const day = dayOf.get(String(i.sale_id));
-      if (!day) continue;
-      cogsByDay[day] = (cogsByDay[day] || 0) + Number(i.purchase_price || 0) * Number(i.quantity || 0);
-    }
     const expenseByDay = {};
     for (const e of expenses) {
-      const raw = e.date_added ?? e.date ?? e.created_at;
-      if (!raw) continue;
-      const d = new Date(String(raw).replace(' ', 'T'));
-      if (rangeStart && d < rangeStart) continue;
-      if (rangeEnd   && d > rangeEnd)   continue;
-      const day = d.toLocaleDateString('en-CA');
-      expenseByDay[day] = (expenseByDay[day] || 0) + Number(e.amount || 0);
+      const d = parseDate(e.date_added ?? e.date_created ?? e.date);
+      if (!d || isNaN(d) || (rangeStart && d < rangeStart) || (rangeEnd && d > rangeEnd)) continue;
+      const day = dayKey(d); expenseByDay[day] = (expenseByDay[day] || 0) + Number(e.amount || 0);
     }
-    const days = Array.from(new Set([...Object.keys(revenueByDay), ...Object.keys(cogsByDay), ...Object.keys(expenseByDay)])).sort();
+    const days = Array.from(new Set([...win.buckets.keys(), ...Object.keys(expenseByDay)])).sort();
     return days.map((date) => {
-      const revenue = revenueByDay[date] || 0;
-      const cogs = cogsByDay[date] || 0;
+      const b = win.buckets.get(date) || { revenue: 0, cogs: 0 };
       const expAmt = expenseByDay[date] || 0;
-      return { date, revenue, cogs, expenses: expAmt, gross: revenue - cogs, net: revenue - cogs - expAmt };
+      return { date, revenue: b.revenue, cogs: b.cogs, expenses: expAmt, gross: b.revenue - b.cogs, net: b.revenue - b.cogs - expAmt };
     });
-  }, [sales, itemsInRange, expenses, rangeStart, rangeEnd]);
+  }, [win, expenses, rangeStart, rangeEnd]);
 
   return (
     <div className="flex flex-col gap-6 max-w-5xl">
@@ -288,7 +255,7 @@ export default function ReportsPage() {
               {sales.map((s) => (
                 <div key={s.id} className="flex items-center justify-between px-5 py-3 hover:bg-muted/20 transition-colors">
                   <div>
-                    <p className="text-xs font-bold font-mono text-muted-foreground">INV-{billNumberOf(s)}</p>
+                    <p className="text-xs font-bold font-mono text-muted-foreground">{formatInvoiceId(s.id, s.date_created)}</p>
                     <p className="text-sm font-semibold">{customerById.get(String(s.customer_id))?.name || 'Walk-in'}</p>
                   </div>
                   <div className="text-right">

@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useDataStore } from '../../store/dataStore';
 import { Card, CardHeader } from '@/components/ui/panel';
 import { DatePicker } from '@/components/form/date-picker';
 import Badge from '@/components/ui/status-badge';
 import { formatCurrency } from '../../utils/format';
-import { isActiveSale, vendorBalances } from '@/lib/ledger';
+import { isActiveSale, vendorBalances, khataBalances } from '@/lib/ledger';
 
 const Line = ({ label, value, bold, tone }) => (
   <div className={`flex justify-between py-1.5 text-sm ${bold ? 'border-t border-border font-semibold text-ink' : 'text-muted-foreground'}`}>
@@ -21,9 +21,11 @@ const RatioBlock = ({ label, value }) => (
 );
 
 export default function BalanceSheetPage() {
-  const { list } = useDataStore();
+  const { list, ensureFullHistory, historyLoaded } = useDataStore();
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  // All-time (or older) figures need every bill, not only the recent ones kept in memory.
+  useEffect(() => { ensureFullHistory?.(); }, [ensureFullHistory]);
 
   const products = list('product');
   const sales = list('sale');
@@ -38,6 +40,11 @@ export default function BalanceSheetPage() {
   const accountTxns = list('account_txn');
   const saleReturns = list('sale_return');
   const saleReturnItems = list('sale_return_item');
+  const customerPayments = list('customer_payment');
+  const customerKhatas = list('customer_khata');
+  const customerKhataPayments = list('customer_khata_payment');
+  const vendorKhatas = list('vendor_khata');
+  const vendorKhataPayments = list('vendor_khata_payment');
 
   const inRange = (date) => {
     if (!date) return true;
@@ -49,19 +56,40 @@ export default function BalanceSheetPage() {
 
   const data = useMemo(() => {
     // Gram products store stock in grams with a per-kg cost; negative stock is a count error, not value.
+    // Same valuation as the desktop: grams -> kg, carton products hold stock in pieces with a per-carton cost.
     const inventoryValue = products.reduce((sum, p) => {
       const stock = Math.max(0, Number(p.stock || 0));
-      const qty = p.unit_type === 'gram' ? stock / 1000 : stock;
-      return sum + qty * Number(p.purchase_price || 0);
+      const qty = p.unit_type === 'gram' ? stock / 1000 : (Number(p.carton_qty) > 0 ? stock / Number(p.carton_qty) : stock);
+      return sum + Math.min(qty * Math.min(Number(p.purchase_price || 0), 50_000_000), 50_000_000);
     }, 0);
 
     // Receivables/payables use the running customer/vendor balances (this web
     // app tracks credit as a whole-account balance, not per-invoice, so this
     // mirrors that model rather than the desktop's per-sale reconstruction).
-    const receivables = customers.reduce((sum, c) => sum + Math.max(0, Number(c.outstanding_balance || 0)), 0);
+    // Desktop Balance Sheet: per customer, bills (less write-offs) − payments − (returns − cash refunded),
+    // + open custom bills; customers who owe count. Payables: purchase debt + open vendor custom bills.
+    const custNet = new Map();
+    const saleOwner = new Map();
+    for (const s of sales) {
+      if (s.customer_id == null || String(s.status || '').toLowerCase() === 'cancelled') continue;
+      if (!inRange(s.date_created)) continue;
+      const k = String(s.customer_id); saleOwner.set(String(s.id), k);
+      custNet.set(k, (custNet.get(k) || 0) + Number(s.total || 0) - Number(s.write_off_amount || 0));
+    }
+    for (const p of customerPayments) {
+      if (p.customer_id == null || (to && !inRange(p.date_added || p.date_created))) continue;
+      const k = String(p.customer_id); custNet.set(k, (custNet.get(k) || 0) - Number(p.amount || 0));
+    }
+    for (const r of saleReturns) {
+      const k = saleOwner.get(String(r.sale_id)); if (!k) continue;
+      custNet.set(k, (custNet.get(k) || 0) - (Number(r.total_returned || 0) - Number(r.cash_refunded || 0)));
+    }
+    const ckb = khataBalances(customerKhatas, customerKhataPayments, 'customer_id');
+    const receivables = customers.reduce((sum, c) => { const b = (custNet.get(String(c.id)) || 0) + (ckb.get(String(c.id)) || 0); return b > 0.5 ? sum + b : sum; }, 0);
     // Desktop get-vendors rule (purchase returns link by purchase_id — they carry no vendor_id).
     const balByVendor = vendorBalances({ purchases, vendorPayments, purchaseReturns });
-    const payables = vendors.reduce((sum, v) => sum + Math.max(0, balByVendor.get(String(v.id)) || 0), 0);
+    const vkb = khataBalances(vendorKhatas, vendorKhataPayments, 'vendor_id');
+    const payables = vendors.reduce((sum, v) => sum + Math.max(0, (balByVendor.get(String(v.id)) || 0) + (vkb.get(String(v.id)) || 0)), 0);
 
     // Desktop P&L: completed/paid/partial sales (any case), net of returns, COGS on net quantity.
     const salesInRange = sales.filter((s) => isActiveSale(s) && inRange(s.date_created));
@@ -125,7 +153,7 @@ export default function BalanceSheetPage() {
       debtToEquity: totalEquity !== 0 ? (totalLiabilities / totalEquity).toFixed(2) : null,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [products, sales, saleItems, saleReturns, saleReturnItems, expenses, customers, vendors, purchases, vendorPayments, purchaseReturns, accounts, accountTxns, from, to]);
+  }, [products, sales, saleItems, saleReturns, saleReturnItems, expenses, customers, vendors, purchases, vendorPayments, purchaseReturns, accounts, accountTxns, customerPayments, customerKhatas, customerKhataPayments, vendorKhatas, vendorKhataPayments, historyLoaded, from, to]);
 
   return (
     <div className="flex flex-col gap-4">

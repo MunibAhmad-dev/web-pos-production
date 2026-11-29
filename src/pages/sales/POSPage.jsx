@@ -449,7 +449,7 @@ export default function POSPage() {
     if (paid > 0 && accountId) {
       events.push({ entityType: 'account_txn', operation: 'create', payload: {
         id: nextId(), account_id: Number(accountId), type: 'in', amount: paid, category: 'sale',
-        note: `Sale payment received — ${invoiceNo(billNo, nowDate)}`, date_created: now,
+        note: `Sale payment received — Sale #${saleId}`, date_created: now, // refunds find this entry by its 'Sale #id' ending
       } });
     }
     if (cid && paid > 0) {

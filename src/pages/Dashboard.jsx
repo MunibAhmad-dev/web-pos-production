@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTheme } from 'next-themes';
 import {
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isActiveSale, vendorBalances, khataBalances } from '@/lib/ledger';
+import { computeWindow, buildSaleLookups, parseDate, dayKey } from '@/lib/salesMath';
 import { useAuth } from '../context/AuthContext';
 import { useDataStore } from '../store/dataStore';
 import { useLowStockThreshold } from '../hooks/useLowStockThreshold';
@@ -32,8 +33,6 @@ const fmtCompact = (n) => {
   if (a >= 1_000) return (v / 1_000).toFixed(1).replace(/\.0$/, '') + 'K';
   return String(Math.round(v));
 };
-const parseDate = (raw) => (raw ? new Date(String(raw).replace(' ', 'T')) : null);
-const dayKey = (d) => d.toLocaleDateString('en-CA'); // YYYY-MM-DD in local time
 
 const PERIODS = [['today', 'Today'], ['week', '7 days'], ['month', 'This month'], ['year', 'This year']];
 
@@ -48,59 +47,6 @@ function rangeFor(period) {
   // Previous window of the same length, for the "vs before" comparison.
   const span = end - start;
   return { start, end, prevStart: new Date(start - span), prevEnd: new Date(start - 1) };
-}
-
-/** Revenue, cost, profit and the per-day series for one window. */
-function computeWindow({ start, end, sales, itemsBySale, returnsBySale, returnedQtyByItem, expenses, byHour }) {
-  let revenue = 0; let cogs = 0; let count = 0; let expenseTotal = 0;
-  const buckets = new Map();
-  const bucketOf = (d) => (byHour ? String(d.getHours()).padStart(2, '0') : dayKey(d));
-  const bump = (key, field, v) => {
-    const b = buckets.get(key) || { key, revenue: 0, cogs: 0, count: 0 };
-    b[field] += v; buckets.set(key, b);
-  };
-  const productSales = new Map();
-  const methods = new Map();
-
-  for (const s of sales) {
-    if (!isActiveSale(s)) continue;
-    const d = parseDate(s.date_created);
-    if (!d || isNaN(d) || d < start || d > end) continue;
-    const sid = String(s.id);
-    const ret = returnsBySale.get(sid) || 0;
-    const net = (Number(s.total) || 0) - ret;
-    const key = bucketOf(d);
-    revenue += net; count++;
-    bump(key, 'revenue', net);
-    bump(key, 'count', 1);
-
-    const m = String(s.payment_method || 'cash').trim().toLowerCase() || 'cash';
-    const me = methods.get(m) || { method: m, total: 0, count: 0 };
-    me.total += Number(s.total) || 0; me.count++; methods.set(m, me);
-
-    for (const it of itemsBySale.get(sid) || []) {
-      const qty = Math.max(0, (Number(it.quantity) || 0) - (returnedQtyByItem.get(String(it.id)) || 0));
-      const pp = Number(it.purchase_price) > 0 ? Math.min(Number(it.purchase_price), 1_000_000) : 0;
-      const lineCost = qty * pp;
-      cogs += lineCost;
-      bump(key, 'cogs', lineCost);
-      if (qty > 0) {
-        const pk = String(it.product_id ?? it.product_name);
-        const p = productSales.get(pk) || { name: it.product_name || 'Item', qty: 0, revenue: 0 };
-        p.qty += qty; p.revenue += qty * (Number(it.price) || 0); productSales.set(pk, p);
-      }
-    }
-  }
-  for (const e of expenses) {
-    const d = parseDate(e.date_added ?? e.date_created ?? e.date);
-    if (!d || isNaN(d) || d < start || d > end) continue;
-    expenseTotal += Number(e.amount) || 0;
-  }
-  return {
-    revenue, cogs, count, expenses: expenseTotal,
-    gross: revenue - cogs, net: revenue - cogs - expenseTotal,
-    buckets, productSales, methods,
-  };
 }
 
 /* ── Small pieces ─────────────────────────────────────────────────────────── */
@@ -201,7 +147,7 @@ const titleCase = (s) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const { list, refresh, loading } = useDataStore();
+  const { list, refresh, loading, ensureFullHistory } = useDataStore();
   const threshold = useLowStockThreshold();
   const colors = useChartColors();
   const [period, setPeriod] = useState('week');
@@ -222,29 +168,15 @@ export default function Dashboard() {
   const accountTxns = list('account_txn');
   const khatas = list('customer_khata');
   const khataPayments = list('customer_khata_payment');
+  const vendorKhatas = list('vendor_khata');
+  const vendorKhataPayments = list('vendor_khata_payment');
   const customerPayments = list('customer_payment');
 
   // Lookups built once per data change
-  const lookups = useMemo(() => {
-    const itemsBySale = new Map();
-    for (const it of saleItems) {
-      const k = String(it.sale_id);
-      if (!itemsBySale.has(k)) itemsBySale.set(k, []);
-      itemsBySale.get(k).push(it);
-    }
-    const returnsBySale = new Map();
-    for (const r of saleReturns) {
-      const k = String(r.sale_id);
-      returnsBySale.set(k, (returnsBySale.get(k) || 0) + (Number(r.total_returned) || 0));
-    }
-    const returnedQtyByItem = new Map();
-    for (const ri of saleReturnItems) {
-      const k = String(ri.sale_item_id ?? '');
-      if (k) returnedQtyByItem.set(k, (returnedQtyByItem.get(k) || 0) + (Number(ri.quantity) || 0));
-    }
-    return { itemsBySale, returnsBySale, returnedQtyByItem };
-  }, [saleItems, saleReturns, saleReturnItems]);
+  const lookups = useMemo(() => buildSaleLookups(saleItems, saleReturns, saleReturnItems),[saleItems, saleReturns, saleReturnItems]);
 
+  // 'This year' (and its 'vs previous') reaches past the 60 days kept in memory.
+  useEffect(() => { if (period === 'year') ensureFullHistory?.(); }, [period, ensureFullHistory]);
   const byHour = period === 'today';
   const range = useMemo(() => rangeFor(period), [period]);
   const cur = useMemo(() => computeWindow({ ...range, sales, expenses, byHour, ...lookups }), [range, sales, expenses, byHour, lookups]);
@@ -284,7 +216,7 @@ export default function Dashboard() {
     return { cur: calc(range.start, range.end), prev: calc(range.prevStart, range.prevEnd) };
   }, [customerPayments, purchases, sales, range]);
 
-  const topProducts = useMemo(() => [...cur.productSales.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 6), [cur]);
+  const topProducts = useMemo(() => [...cur.productSales.values()].sort((a, b) => b.qty - a.qty).slice(0, 6), [cur]);
   const methodRows = useMemo(() => {
     const rows = [...cur.methods.values()].sort((a, b) => b.total - a.total);
     const total = rows.reduce((s, r) => s + r.total, 0) || 1;
@@ -315,10 +247,12 @@ export default function Dashboard() {
   }, [customers, khatas, khataPayments]);
 
   const payables = useMemo(() => {
+    // Same as the desktop: purchase debt + open vendor custom bills (khata).
     const vb = vendorBalances({ purchases, vendorPayments, purchaseReturns });
-    const rows = vendors.map((v) => ({ ...v, balance: vb.get(String(v.id)) || 0 })).filter((v) => v.balance > 0.5);
+    const kb = khataBalances(vendorKhatas, vendorKhataPayments, 'vendor_id');
+    const rows = vendors.map((v) => ({ ...v, balance: (vb.get(String(v.id)) || 0) + (kb.get(String(v.id)) || 0) })).filter((v) => v.balance > 0.5);
     return { total: rows.reduce((s, v) => s + v.balance, 0), count: rows.length };
-  }, [vendors, purchases, vendorPayments, purchaseReturns]);
+  }, [vendors, purchases, vendorPayments, purchaseReturns, vendorKhatas, vendorKhataPayments]);
 
   const funds = useMemo(() => {
     const delta = new Map();

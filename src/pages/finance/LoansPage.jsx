@@ -10,7 +10,8 @@ import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { computeVendorLedger } from '../../utils/vendorStats';
-import { isCancelled } from '@/lib/ledger';
+import { isCancelled, khataBalances, vendorBalances } from '@/lib/ledger';
+import { formatInvoiceId } from '../../utils/receipt';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const fmtPKR = (n) =>
@@ -160,7 +161,7 @@ function CustomerDetailPanel({ customer, detail, onClose, onPaymentRecorded }) {
                 </div>
                 <div>
                   <p className="text-xs font-semibold capitalize">
-                    {row.kind === 'sale' ? `Sale #${row.id}` : row.kind === 'payment' ? 'Payment received' : 'Return refund'}
+                    {row.kind === 'sale' ? formatInvoiceId(row.id, row.date) : row.kind === 'payment' ? 'Payment received' : 'Return refund'}
                   </p>
                   <p className="text-[10px] text-muted-foreground">{fmtDate(row.date)}</p>
                 </div>
@@ -300,25 +301,34 @@ export default function LoansPage() {
   const allPurchases   = list('purchase');
   const vendorPayments = list('vendor_payment');
   const purchaseReturns = list('purchase_return');
+  const customerKhatas = list('customer_khata');
+  const customerKhataPayments = list('customer_khata_payment');
+  const vendorKhatas = list('vendor_khata');
+  const vendorKhataPayments = list('vendor_khata_payment');
+  // Open custom bills (khata) count too — the desktop's Loans page adds them on both sides.
+  const custKhata = useMemo(() => khataBalances(customerKhatas, customerKhataPayments, 'customer_id'), [customerKhatas, customerKhataPayments]);
+  const vendKhata = useMemo(() => khataBalances(vendorKhatas, vendorKhataPayments, 'vendor_id'), [vendorKhatas, vendorKhataPayments]);
+  const vendBal = useMemo(() => vendorBalances({ purchases: allPurchases, vendorPayments, purchaseReturns }), [allPurchases, vendorPayments, purchaseReturns]);
 
   // Precompute all customer balances
   const customerRows = useMemo(() => {
     return customers
-      .map(c => ({ ...c, balance: computeCustomerBalance(c) }))
+      .map(c => ({ ...c, balance: computeCustomerBalance(c) + (custKhata.get(String(c.id)) || 0) }))
       .filter(c => c.balance > 0.5)
       .sort((a, b) => b.balance - a.balance);
-  }, [customers, allSales, allPayments, allReturns]);
+  }, [customers, allSales, allPayments, allReturns, custKhata]);
 
   // Precompute all vendor balances
   const vendorRows = useMemo(() => {
     return vendors
       .map(v => {
-        const ledger = computeVendorLedger(v.id, allPurchases, vendorPayments, purchaseReturns);
-        return { ...v, balance: ledger.balance };
+        // Same vendor balance as the Dashboard / desktop: purchases − ALL payments to the vendor
+        // (also ones not tied to a purchase) − returns, + open custom bills.
+        return { ...v, balance: (vendBal.get(String(v.id)) || 0) + (vendKhata.get(String(v.id)) || 0) };
       })
       .filter(v => v.balance > 0.5)
       .sort((a, b) => b.balance - a.balance);
-  }, [vendors, allPurchases, vendorPayments, purchaseReturns]);
+  }, [vendors, vendBal, vendKhata]);
 
   const totalReceivable = useMemo(() => customerRows.reduce((a, c) => a + c.balance, 0), [customerRows]);
   const totalPayable    = useMemo(() => vendorRows.reduce((a, v) => a + v.balance, 0), [vendorRows]);

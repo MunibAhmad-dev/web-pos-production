@@ -398,7 +398,11 @@ export default function CustomersPage() {
     for (const r of returns) { const a = owner.get(String(r.sale_id)); if (a) a.net -= (Number(r.total_returned) || 0) - (Number(r.cash_refunded) || 0); }
     const kPaid = new Map(); for (const p of khataPayments) kPaid.set(String(p.khata_id), (kPaid.get(String(p.khata_id)) || 0) + (Number(p.amount) || 0));
     for (const k of khatas) { if (String(k.status || '').toLowerCase() === 'closed') continue; const a = get(k.customer_id); if (a) a.khata += Math.max(0, (Number(k.total_amount) || 0) - (kPaid.get(String(k.id)) || 0)); }
-    return customers.map((c) => { const a = get(c.id); return { ...c, purchased: a.purchased, paid: a.paid, balance: r2(a.net + a.khata), last: a.last }; });
+    // Balance = the customer's stored bill balance (kept by the desktop and by this app on every sale /
+    // payment, never below 0 — same number the desktop and the dashboard show) + open custom bills.
+    // Recomputing it here from loaded bills was wrong for older customers (only recent bills are loaded)
+    // and counted unlinked payments that the desktop doesn't.
+    return customers.map((c) => { const a = get(c.id); const stored = Number(c.outstanding_balance); return { ...c, purchased: a.purchased, paid: a.paid, balance: r2((Number.isFinite(stored) ? stored : Math.max(0, a.net)) + a.khata), last: a.last }; });
   }, [customers, sales, payments, returns, khatas, khataPayments]);
 
   const counts = useMemo(() => ({ all: rows.length, owing: rows.filter((r) => r.balance > 0.5).length, credit: rows.filter((r) => r.balance < -0.5).length, settled: rows.filter((r) => Math.abs(r.balance) <= 0.5).length }), [rows]);
