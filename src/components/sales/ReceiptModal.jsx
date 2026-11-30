@@ -31,7 +31,9 @@ export default function ReceiptModal({ open, onClose, sale, businessName }) {
         price: i.price ?? (Number(i.qty) ? (i.lineTotal || 0) / Number(i.qty) : 0),
         // Weighed items pass qty as a label ("1.5 kg") with the line total precomputed.
         lineTotal: i.lineTotal ?? (Number(i.price) || 0) * (Number(i.qty) || 0),
+        cartonQty: i.cartonQty, pieceName: i.pieceName, ws_cartons: i.ws_cartons, ws_boxes: i.ws_boxes, is_custom: i.is_custom,
       })),
+      dateRaw: sale.createdAt,
       subtotal: sale.subtotal,
       discount: sale.discount || 0,
       total: sale.total,

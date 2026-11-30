@@ -242,7 +242,7 @@ export default function InvoicesPage() {
       saleId: r.id, items: r.lines.map((i) => ({ name: i.product_name, qty: num(i.quantity), price: num(i.price), lineTotal: i.view.amount })),
       subtotal: r.subtotal, discount: r.discount, total: r.total, paymentMethod: r.method || 'cash',
       settings: { ...settings, ...store },
-      date: `${fmtDay(r.date)} ${fmtTime(r.date)}`, customerName: r.customer?.name, customerPhone: r.customer?.phone,
+      date: `${fmtDay(r.date)} ${fmtTime(r.date)}`, dateRaw: r.date, customerName: r.customer?.name, customerPhone: r.customer?.phone, customerAddress: r.customer?.address,
       amountPaid: r.paid, balance: r.remaining,
     };
   };
@@ -310,7 +310,7 @@ export default function InvoicesPage() {
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {[
-          { k: 'Bills', v: filtered.length.toLocaleString('en-PK'), s: status !== 'all' ? 'matching the filters' : `${summary.salesCount.toLocaleString('en-PK')} sales · ${summary.buyCount.toLocaleString('en-PK')} purchases`, show: true },
+          { k: 'Bills', v: filtered.length.toLocaleString('en-PK'), s: status !== 'all' ? 'matching the filters' : `${filtered.filter((r) => r.kind === 'sale').length.toLocaleString('en-PK')} sales · ${filtered.filter((r) => r.kind === 'purchase').length.toLocaleString('en-PK')} purchases`, show: true },
           { k: 'Sold', v: `PKR ${Math.round(summary.billed).toLocaleString('en-PK')}`, s: 'after returns, not cancelled', show: type !== 'purchase' },
           { k: 'Bought', v: `PKR ${Math.round(summary.bought).toLocaleString('en-PK')}`, s: 'after returns, not cancelled', show: type !== 'sale' },
           { k: 'Customers still owe', v: `PKR ${Math.round(summary.due).toLocaleString('en-PK')}`, s: 'on these sale bills', show: type !== 'purchase' },

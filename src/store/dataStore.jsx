@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import cloudApi from '../api/cloudClient';
 import { pushEvents, nextId } from '../api/syncClient';
-import { registerInvoiceNumber } from '../utils/receipt';
+import { registerInvoiceNumber, registerShopSettings } from '../utils/receipt';
 import { activityFor } from '@/lib/activity';
 import {
   openPosDB, idbPutMany, idbDeleteMany, idbReplaceAll, idbGetAll, idbGetSince, idbGetBefore, idbGetSaleItems,
@@ -445,6 +445,8 @@ export function DataStoreProvider({ children }) {
   useEffect(() => {
     for (const s of collections.sale?.values() || []) if (s?.invoice_no != null) registerInvoiceNumber(s.id, s.invoice_no);
   }, [collections.sale]);
+  // Shop settings for printed bills (name, address, footer, logo… as set on the desktop).
+  useEffect(() => { registerShopSettings([...(collections.settings?.values() || [])][0] || null); }, [collections.settings]);
   const get  = useCallback((entityType, id) => collections[entityType]?.get(String(id)), [collections]);
 
   return (

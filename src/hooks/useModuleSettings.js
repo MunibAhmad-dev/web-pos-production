@@ -21,6 +21,9 @@ const DEFAULTS = {
   wholesale_module_enabled: false,
   warranty_module_enabled: false,
   dms_module_enabled: false,
+  urdu_module_enabled: false,
+  attendance_module_enabled: false,
+  product_images_enabled: false,
 };
 
 function loadLocal() {

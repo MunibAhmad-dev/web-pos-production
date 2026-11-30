@@ -3,7 +3,14 @@
 // src/main/main.ts buildReceiptPdfHtml 72mm wrapper) so web receipts match the
 // desktop exactly. Settings are stored in localStorage (no backend changes).
 
+import { buildInvoiceHtml as buildDesktopInvoiceHtml } from './desktopReceipt';
+
 const SETTINGS_KEY = 'osatech_receipt_settings';
+
+// The shop's own settings synced from the desktop (name, address, phone, email, footer, logo, bill style).
+// The data store registers them; printed bills use them first so they match the counter's bills.
+let shopSettings = null;
+export function registerShopSettings(row) { shopSettings = row || null; }
 
 export function getReceiptSettings() {
   let stored = {};
@@ -354,11 +361,53 @@ function buildFormalInvoiceHtml(data) {
 </div></body></html>`;
 }
 
-/** Full printable invoice HTML — style chosen by settings.invoice_style. */
+const two = (n) => String(n).padStart(2, '0');
+/** Desktop bill date format: DD/MM/YYYY, h:mm AM/PM. */
+function desktopDate(raw) {
+  if (!raw) return '';
+  if (typeof raw === 'string' && /^\d{1,2}\/\d{1,2}\/\d{4}/.test(raw)) return raw;
+  const d = raw instanceof Date ? raw : new Date(String(raw).replace(' ', 'T'));
+  if (isNaN(d)) return String(raw);
+  const h = d.getHours() % 12 || 12;
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}, ${h}:${two(d.getMinutes())} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+}
+
+/** Web bill data → the shape the desktop's receipt builders take (pages/Sales.tsx ReceiptData). */
+export function toDesktopReceipt(data) {
+  let explicitStyle = null;
+  try { explicitStyle = (JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}).invoice_style || null; } catch { /* ignore */ }
+  const local = data.settings || getReceiptSettings();
+  const shop = shopSettings || {};
+  const pick = (k) => (shop[k] != null && String(shop[k]).trim() !== '' ? shop[k] : local[k]);
+  const style = shop.invoice_style || explicitStyle || local.invoice_style || 'thermal'; // shop-wide, like the desktop
+  const settings = {
+    ...local, ...shop,
+    store_name: pick('store_name'), store_address: pick('store_address'), store_phone: pick('store_phone'),
+    owner_email: pick('owner_email'), receipt_footer: pick('receipt_footer'), invoice_notes: pick('invoice_notes'),
+    store_logo: pick('store_logo') || '', invoice_style: style, receipt_size: style,
+  };
+  const total = Number(data.total) || 0;
+  const paid = data.amountPaid != null ? Number(data.amountPaid) : total;
+  return {
+    saleId: data.saleId,
+    items: (data.items || []).map((i) => ({
+      id: i.id, product_id: i.product ?? i.product_id ?? null, name: i.name, urdu_name: i.urdu_name,
+      quantity: Number(i.qty ?? i.quantity) || 0, price: Number(i.price) || 0, is_custom: !!i.is_custom, unit_type: i.unit_type, unit: i.unit,
+      ws_carton_qty: i.ws_carton_qty ?? i.cartonQty ?? 0, ws_box_name: i.ws_box_name ?? i.boxName, ws_piece_name: i.ws_piece_name ?? i.pieceName,
+      ws_pcs_per_box: i.ws_pcs_per_box ?? i.pcsPerBox, ws_cartons: i.ws_cartons ?? i.cartons, ws_boxes: i.ws_boxes ?? i.boxes,
+    })),
+    subtotal: Number(data.subtotal) || 0, discount: Number(data.discount) || 0, total,
+    paymentMethod: data.paymentMethod || 'cash', settings,
+    date: desktopDate(data.dateRaw || data.createdAt || data.date),
+    customerName: data.customerName, customerPhone: data.customerPhone, customerAddress: data.customerAddress,
+    amountPaid: paid, balance: paid - total,           // desktop: negative = still to pay
+    previousDues: data.previousDues, khataBalance: data.khataBalance,
+  };
+}
+
+/** Full printable invoice HTML — the desktop's own builders, so web and counter bills are identical. */
 export function buildInvoiceHtml(data) {
-  return data.settings.invoice_style === 'formal'
-    ? buildFormalInvoiceHtml(data)
-    : wrapThermal(buildReceiptHtml(data));
+  return buildDesktopInvoiceHtml(toDesktopReceipt(data));
 }
 
 /**
@@ -366,8 +415,12 @@ export function buildInvoiceHtml(data) {
  * The user picks their thermal or A4 printer there — or "Save as PDF" to
  * download. This is the browser equivalent of Electron's print paths.
  */
-export function printInvoice(data, { autoPrint = true } = {}) {
-  const html = buildInvoiceHtml(data);
+export function printInvoice(data, opts) {
+  return printHtml(buildInvoiceHtml(data), opts);
+}
+
+/** Print any bill HTML through a hidden iframe (the browser's print dialog). */
+export function printHtml(html, { autoPrint = true } = {}) {
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';

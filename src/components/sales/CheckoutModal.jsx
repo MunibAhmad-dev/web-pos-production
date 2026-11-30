@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Banknote, Smartphone, BookOpen, CalendarClock, Check, Wallet, Landmark, UserPlus } from 'lucide-react';
+import { FileCheck, Banknote, Smartphone, BookOpen, CalendarClock, Check, Wallet, Landmark, UserPlus } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
@@ -8,6 +8,7 @@ const rs = (n) => 'Rs. ' + (Math.round((Number(n) || 0) * 100) / 100).toLocaleSt
 const METHODS = [
   { key: 'cash', label: 'Cash', icon: Banknote },
   { key: 'online', label: 'Online / card', icon: Smartphone },
+  { key: 'check', label: 'Cheque', icon: FileCheck },
   { key: 'credit', label: 'Udhaar', icon: BookOpen },
 ];
 
@@ -28,7 +29,7 @@ function quickAmounts(total) {
  * Matches the desktop checkout: cash can be over-tendered (change shown, only the bill is
  * recorded); anything left unpaid goes on the customer's udhaar and needs a customer.
  */
-export default function CheckoutModal({ open, onClose, onConfirm, total: liveTotal, itemCount: liveCount = 0, customers = [], accounts = [], onAddCustomer, initialCustomerId = '' }) {
+export default function CheckoutModal({ open, onClose, onConfirm, total: liveTotal, itemCount: liveCount = 0, customers = [], accounts = [], onAddCustomer, initialCustomerId = '', initialMethod = 'cash' }) {
   // Snapshot of the bill when the dialog opens — the cart is cleared as the sale completes,
   // and the closing dialog must not flash Rs. 0 / a wrong change amount.
   const [snap, setSnap] = useState({ total: liveTotal, itemCount: liveCount });
@@ -44,7 +45,7 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
   const cashAccounts = accounts.filter((a) => a.type !== 'bank');
   const bankAccounts = accounts.filter((a) => a.type === 'bank');
   const defaultAccount = (m) => {
-    if (m === 'online' && bankAccounts.length) return String(bankAccounts[0].id);
+    if ((m === 'online' || m === 'check') && bankAccounts.length) return String(bankAccounts[0].id);
     const def = accounts.find((a) => Number(a.is_default) === 1) || cashAccounts[0] || accounts[0];
     return def ? String(def.id) : '';
   };
@@ -52,7 +53,9 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
   useEffect(() => {
     if (!open) return;
     setSnap({ total: liveTotal, itemCount: liveCount });
-    setMethod('cash'); setCustomerId(initialCustomerId); setReceived(String(liveTotal)); setAccountId(defaultAccount('cash'));
+    // Starts on the method chosen in the cart (Cash / Online / Cheque / Udhaar), like the desktop.
+    const m0 = initialMethod === 'udhaar' ? 'credit' : (METHODS.some((x) => x.key === initialMethod) ? initialMethod : 'cash');
+    setMethod(m0); setCustomerId(initialCustomerId); setReceived(m0 === 'credit' ? '0' : String(liveTotal)); setAccountId(defaultAccount(m0));
     setDueDate(plusDays(7)); setError(''); setSubmitting(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -75,7 +78,7 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
 
   const confirm = async () => {
     setError('');
-    if (method === 'online' && amount > total + 0.001) return setError('An online payment can’t be more than the bill.');
+    if ((method === 'online' || method === 'check') && amount > total + 0.001) return setError(method === 'check' ? 'A cheque payment can’t be more than the bill.' : 'An online payment can’t be more than the bill.');
     if (due > 0.01 && !customerId) return setError('Choose a customer — the unpaid part goes on their udhaar.');
     if (paid > 0 && accounts.length && !accountId) return setError('Choose the account the money goes into.');
     setSubmitting(true);
@@ -100,9 +103,9 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
           <DialogDescription className="mt-1.5 text-xs text-muted-foreground">{itemCount} item{itemCount === 1 ? '' : 's'}{customer ? ` · ${customer.name}` : ' · Walk-in'}</DialogDescription>
         </div>
 
-        <div className="px-6 py-5 grid gap-5 max-h-[60vh] overflow-y-auto">
+        <div className="px-6 py-5 grid grid-cols-[minmax(0,1fr)] gap-5 max-h-[60vh] overflow-y-auto overflow-x-hidden">
           {/* Method */}
-          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Payment method">
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Payment method">
             {METHODS.map(({ key, label, icon: Icon }) => (
               <button key={key} type="button" role="radio" aria-checked={method === key} onClick={() => pickMethod(key)}
                 className={cn('rounded-xl border px-2 py-3 flex flex-col items-center gap-1.5 text-[13px] font-medium transition-all',
@@ -148,7 +151,7 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
             </div>
           )}
           {due > 0.01 && (
-            <div className="rounded-xl bg-amber-500/[0.08] border border-amber-500/25 px-4 py-3 grid gap-3">
+            <div className="rounded-xl bg-amber-500/[0.08] border border-amber-500/25 px-4 py-3 grid grid-cols-[minmax(0,1fr)] gap-3">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium text-amber-900 dark:text-amber-300">{method === 'credit' ? 'Full amount on udhaar' : 'Left on udhaar'}</span>
                 <span className="text-xl font-bold tabular-nums text-amber-800 dark:text-amber-300">{rs(due)}</span>

@@ -278,6 +278,7 @@ export default function CustomerDetailPage() {
       paymentMethod: sale.payment_method || 'cash',
       settings: { ...settings, store_name: settings.store_name || user?.store_name || 'My Store' },
       date: new Date(sale.date_created || Date.now()).toLocaleString('en-PK', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      dateRaw: sale.date_created, customerAddress: customer?.address,
       customerName: customer?.name,
       customerPhone: customer?.phone,
       amountPaid: sale.amountPaid,

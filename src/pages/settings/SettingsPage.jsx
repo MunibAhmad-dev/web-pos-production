@@ -1,371 +1,322 @@
-import { useState, useRef, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import cloudApi from '../../api/cloudClient';
-import { useLowStockThreshold } from '../../hooks/useLowStockThreshold';
-import { setLowStockThreshold } from '../../utils/constants';
-import { getReceiptSettings, saveReceiptSettings, buildInvoiceHtml } from '../../utils/receipt';
-import { printInvoice } from '../../lib/invoicePrint';
+import { setLowStockThreshold, getLowStockThreshold } from '../../utils/constants';
+import { getReceiptSettings, saveReceiptSettings, printHtml, printInvoice } from '../../utils/receipt';
+import { buildSampleBillHtml } from '../../utils/desktopReceipt';
 import {
-  Printer, FileText, Database, Download, Upload, FileSpreadsheet, FileJson,
-  Eye, EyeOff, Building2, ShieldCheck, Puzzle, MessageSquare, Receipt,
-  Store, Image, Trash2, Lock, Bell, CreditCard, Search, RotateCcw, RefreshCw,
-  ShoppingCart, List as ListIcon, LayoutGrid, Check,
+  Printer, FileText, Database, Download, Upload, FileSpreadsheet, FileJson, Eye, EyeOff, Building2, ShieldCheck,
+  Puzzle, MessageSquare, Receipt, Store, Lock, Search, RotateCcw, RefreshCw, ShoppingCart, List as ListIcon,
+  LayoutGrid, Check, X, ChevronRight, Save, Loader2, Users, Cloud, KeyRound, User, Phone, Mail, MapPin, Image as ImageIcon,
+  Upload as UploadIcon, CheckCircle2, Ruler, Boxes, CalendarCheck, Croissant, Cpu, Headphones, Landmark, Languages, Laptop,
+  Nut, PaintBucket, Pill, Shirt, ShoppingBasket, Smartphone, Truck, UtensilsCrossed, UserRound, ArrowRight,
 } from 'lucide-react';
 import { usePosView, setPosView } from '../../hooks/usePosView';
 import { useDataStore, clearDataCache } from '../../store/dataStore';
 import { useModuleSettings } from '../../hooks/useModuleSettings';
-import Badge from '@/components/ui/status-badge';
+import { fetchStaff, getCurrentStaff, setCurrentStaff, onStaffChange } from '../../lib/staff';
 import { cn } from '@/lib/utils';
-import { isCancelled } from '@/lib/ledger';
+import { useSaleRows, num } from '../../components/sales/saleActions';
 
-const statusTone = { approved: 'green', pending: 'orange', blocked: 'red' };
+// Same page as the desktop app's Settings (src/renderer/pages/Settings.tsx): grouped sidebar with coloured
+// icon tiles, a header with "Save changes", and the same cards. Bill settings are shop-wide — saving here
+// updates the shop's synced settings, so the counter PCs print the same bill.
 
 const WA_TEMPLATE_KEY = 'pos_wa_template';
 const POS_PIN_KEY = 'pos_pin';
 const FBR_KEY = 'pos_fbr_settings';
-
+const TAB_KEY = 'web_settings_tab';
 const DEFAULT_WA_TEMPLATE =
   '*Sale Update — {store}*\n\nHello *{customer}*,\nOrder: #{sale_id}\nTotal: PKR {total}\n*Balance Due: PKR {balance}*\n\nThank you for your business!';
+const readLocal = (k, fb) => { try { return localStorage.getItem(k) ?? fb; } catch { return fb; } };
+const readJson = (k) => { try { return JSON.parse(localStorage.getItem(k) || '{}') || {}; } catch { return {}; } };
 
-const getWaTemplate = () => {
-  try { return localStorage.getItem(WA_TEMPLATE_KEY) || DEFAULT_WA_TEMPLATE; }
-  catch { return DEFAULT_WA_TEMPLATE; }
-};
-const getPosPin = () => { try { return localStorage.getItem(POS_PIN_KEY) || ''; } catch { return ''; } };
-const getFbrSettings = () => { try { return JSON.parse(localStorage.getItem(FBR_KEY) || '{}'); } catch { return {}; } };
-
-// ── Tabs ──────────────────────────────────────────────────────────────────────
 const TABS = [
-  { id: 'general',       label: 'General',         icon: Building2,     desc: 'Business & branding'       },
-  { id: 'receipt',       label: 'Print & Receipt',  icon: Printer,       desc: 'Paper & invoice style'     },
-  { id: 'sales',         label: 'Sales Screen',     icon: ShoppingCart,  desc: 'How products are shown'    },
-  { id: 'security',      label: 'Security',         icon: ShieldCheck,   desc: 'PIN & thresholds'          },
-  { id: 'modules',       label: 'Modules',          icon: Puzzle,        desc: 'Optional features'         },
-  { id: 'notifications', label: 'Notifications',    icon: MessageSquare, desc: 'WhatsApp templates'        },
-  { id: 'fbr',           label: 'FBR',              icon: Receipt,       desc: 'Digital invoicing'         },
-  { id: 'backup',        label: 'Backup',           icon: Database,      desc: 'Export, import & restore'  },
-  { id: 'reprint',       label: 'Reprint',          icon: RotateCcw,     desc: 'Reprint past invoices'     },
+  { id: 'general',       label: 'General',             icon: Building2,     color: '#2563eb', saves: true, desc: 'Store name, logo and contact details',                keywords: 'business store name logo branding phone mobile address owner email' },
+  { id: 'receipt',       label: 'Printing & receipts', icon: Printer,       color: '#0891b2', saves: true, desc: 'How your bill looks, with a live preview',            keywords: 'printer thermal a4 invoice receipt footer notes paper size test print style ceo' },
+  { id: 'users',         label: 'Staff & users',       icon: Users,         color: '#7c3aed',              desc: 'Who can sign in and who is working now',              keywords: 'staff cashier user users role permission login account employee switch' },
+  { id: 'security',      label: 'Security',            icon: ShieldCheck,   color: '#e11d48', saves: true, desc: 'Sales screen PIN and the low-stock alert level',     keywords: 'pin password lock screen low stock threshold alert' },
+  { id: 'modules',       label: 'Modules',             icon: Puzzle,        color: '#c026d3',              desc: 'Switch on the features your kind of shop needs',      keywords: 'module bakery pharmacy wholesale dry fruits paint mobile laptop accessories electronics clothing grocery restaurant accounting dms distribution warranty urdu attendance' },
+  { id: 'sales',         label: 'Sales screen',        icon: ShoppingCart,  color: '#ea580c',              desc: 'How products are shown when selling',                 keywords: 'pos sales screen list cards grid product display' },
+  { id: 'notifications', label: 'WhatsApp message',    icon: MessageSquare, color: '#16a34a', saves: true, desc: 'The message sent with the WhatsApp button',          keywords: 'whatsapp message template notification sms' },
+  { id: 'fbr',           label: 'FBR invoicing',       icon: Receipt,       color: '#15803d', saves: true, desc: 'Send each sale to FBR digital invoicing',            keywords: 'fbr tax digital invoicing ntn strn sandbox production token' },
+  { id: 'cloud',         label: 'Cloud & sync',        icon: Cloud,         color: '#0284c7',              desc: 'Your online data and a fresh download',               keywords: 'cloud sync refresh cache reload download history' },
+  { id: 'backup',        label: 'Backup & import',     icon: Database,      color: '#059669',              desc: 'Export and import your data',                         keywords: 'backup export import excel json restore file' },
+  { id: 'reprint',       label: 'Reprint a bill',      icon: RotateCcw,     color: '#d97706',              desc: 'Find any past sale and print it again',               keywords: 'reprint print old bill invoice receipt' },
+  { id: 'license',       label: 'License',             icon: KeyRound,      color: '#0d9488',              desc: 'Your plan, expiry date and account',                  keywords: 'license key plan expiry subscription account instance' },
+];
+const NAV_GROUPS = [
+  { label: 'Your shop', tabs: ['general', 'receipt', 'users', 'security'] },
+  { label: 'Features',  tabs: ['modules', 'sales', 'notifications', 'fbr'] },
+  { label: 'Your data', tabs: ['cloud', 'backup', 'reprint'] },
+  { label: 'System',    tabs: ['license'] },
 ];
 
-// ── Module definitions ────────────────────────────────────────────────────────
-const MODULES = [
+// Same groups and wording as the desktop's Settings → Modules (components/settings/ModulesPanel.tsx).
+const MODULE_GROUPS = [
   {
-    key: 'bakery_module_enabled', emoji: '🍞', title: 'Bakery',
-    desc: 'Expiry dates, weight-based pricing, production dates, unit types',
-    features: ['Expiry Date Tracking', 'Weight-Based Pricing', 'Production Date', 'Unit Types (kg/g/tray)'],
-    on: 'bg-orange-500', badge: 'bg-orange-500/10 border-orange-500/20 text-orange-700 dark:text-orange-400',
+    title: 'What you sell', sub: 'Turns on the matching product type in Add Product, with its own fields.',
+    items: [
+      { key: 'grocery_module_enabled', name: 'Grocery & general store', icon: ShoppingBasket, what: 'Sub-category, brand, weight and shelf life.', adds: ['Grocery product type'] },
+      { key: 'clothing_module_enabled', name: 'Clothing', icon: Shirt, what: 'Type, gender, size, fabric and colour.', adds: ['Clothing product type'] },
+      { key: 'electronics_module_enabled', name: 'Electronics', icon: Cpu, what: 'AC, TV, fridge, fan — brand, model and warranty.', adds: ['Electronics product type', 'Electronics filter on the sale screen'] },
+      { key: 'accessories_module_enabled', name: 'Accessories', icon: Headphones, what: 'Type, compatibility and warranty.', adds: ['Accessories product type'] },
+      { key: 'mobile_module_enabled', name: 'Mobile shop', icon: Smartphone, what: 'Brand, storage, RAM, IMEI, PTA status and condition — plus repairs and trade-ins.', adds: ['IMEI search when selling', 'Repairs & Jobs', 'Trade-ins'] },
+      { key: 'laptop_module_enabled', name: 'Laptops', icon: Laptop, what: 'Processor, RAM, storage, GPU and display.', adds: ['Laptop product type'] },
+      { key: 'paint_module_enabled', name: 'Paint & tinting', icon: PaintBucket, what: 'Colour name, colour code and tinting charge on each sale.', adds: ['Tinting on the sale screen'] },
+      { key: 'restaurant_module_enabled', name: 'Restaurant & food', icon: UtensilsCrossed, what: 'Menu category, serving size and spice level.', adds: ['Food product type'] },
+      { key: 'bakery_module_enabled', name: 'Bakery & sweets', icon: Croissant, what: 'Production and expiry dates, sale by weight.', adds: ['Expiry & weight fields', 'Bakery dashboard', 'Near-expiry alerts'] },
+      { key: 'dry_fruits_module_enabled', name: 'Dry fruits', icon: Nut, what: 'Quality grade, country of origin, sale by weight.', adds: ['Dry fruit fields', 'Dry fruits dashboard'] },
+      { key: 'pharmacy_module_enabled', name: 'Pharmacy', icon: Pill, what: 'Medicines in batches with expiry; the nearest expiry sells first.', adds: ['Batch & expiry tracking', 'Generic names & strength', 'Pharmacy dashboard'] },
+    ],
   },
   {
-    key: 'dry_fruits_module_enabled', emoji: '🌰', title: 'Dry Fruits',
-    desc: 'Quality grades, country of origin, wholesale pricing, wastage %',
-    features: ['Quality Grades', 'Country of Origin', 'Wholesale Pricing', 'Wastage %'],
-    on: 'bg-amber-700', badge: 'bg-amber-700/10 border-amber-700/20 text-amber-700 dark:text-amber-400',
+    title: 'How you sell', sub: 'Extra ways of selling and delivering.',
+    items: [
+      { key: 'wholesale_module_enabled', name: 'Wholesale (cartons & boxes)', icon: Boxes, what: 'Sell by carton and box with carton prices.', adds: ['Carton / box quantities', 'Carton price on bills'] },
+      { key: 'dms_module_enabled', name: 'Distribution', icon: Truck, what: 'For distributors: orders, route collection and partners.', adds: ['Order Booking', 'Route Recovery', 'Customer Pricing', 'Partnership & Profit'] },
+    ],
   },
   {
-    key: 'pharmacy_module_enabled', emoji: '💊', title: 'Pharmacy / Medical',
-    desc: 'Generic name, strength, medicine type, manufacturer, expiry, prescription flag',
-    features: ['Generic Name & Strength', 'Medicine Type', 'Manufacturer', 'Prescription Flag', 'Expiry Date'],
-    on: 'bg-cyan-500', badge: 'bg-cyan-500/10 border-cyan-500/20 text-cyan-700 dark:text-cyan-400',
-  },
-  {
-    key: 'electronics_module_enabled', emoji: '🖥️', title: 'Electronics',
-    desc: 'IMEI tracking, warranty periods, serial numbers, brand & model fields',
-    features: ['IMEI / Serial No.', 'Warranty Period', 'Brand & Model', 'Condition Grade'],
-    on: 'bg-blue-600', badge: 'bg-blue-600/10 border-blue-600/20 text-blue-700 dark:text-blue-400',
-  },
-  {
-    key: 'mobile_module_enabled', emoji: '📱', title: 'Mobile Phones',
-    desc: 'IMEI, RAM, storage, color, unlocked status, PTA approval tracking',
-    features: ['IMEI Tracking', 'RAM & Storage', 'PTA Approved Status', 'Color Variant'],
-    on: 'bg-violet-600', badge: 'bg-violet-600/10 border-violet-600/20 text-violet-700 dark:text-violet-400',
-  },
-  {
-    key: 'laptop_module_enabled', emoji: '💻', title: 'Laptops & Computers',
-    desc: 'Processor, RAM, storage, display size, battery health, refurbished flag',
-    features: ['CPU & RAM', 'Storage Type', 'Display Size', 'Refurbished Flag'],
-    on: 'bg-slate-600', badge: 'bg-slate-600/10 border-slate-600/20 text-slate-700 dark:text-slate-300',
-  },
-  {
-    key: 'accessories_module_enabled', emoji: '🔌', title: 'Accessories',
-    desc: 'Compatibility list, cable type, connector standard, color variants',
-    features: ['Compatibility', 'Cable Type', 'Connector Standard', 'Color Variants'],
-    on: 'bg-gray-600', badge: 'bg-gray-600/10 border-gray-600/20 text-gray-700 dark:text-gray-300',
-  },
-  {
-    key: 'clothing_module_enabled', emoji: '👕', title: 'Clothing / Fashion',
-    desc: 'Size, color, gender, fabric, season — variants per product',
-    features: ['Size (S/M/L/XL)', 'Color Variant', 'Gender Category', 'Fabric / Material'],
-    on: 'bg-pink-500', badge: 'bg-pink-500/10 border-pink-500/20 text-pink-700 dark:text-pink-400',
-  },
-  {
-    key: 'restaurant_module_enabled', emoji: '🍽️', title: 'Restaurant / Café',
-    desc: 'Table management, kitchen order tickets, portion sizes, meal categories',
-    features: ['Table Management', 'Kitchen Tickets', 'Portion Sizes', 'Meal Categories'],
-    on: 'bg-red-500', badge: 'bg-red-500/10 border-red-500/20 text-red-700 dark:text-red-400',
-  },
-  {
-    key: 'grocery_module_enabled', emoji: '🛒', title: 'Grocery / Supermarket',
-    desc: 'Loose weight sales, expiry, FIFO stock rotation, category tree',
-    features: ['Loose Weight Sales', 'FIFO Stock', 'Expiry Tracking', 'Category Tree'],
-    on: 'bg-green-600', badge: 'bg-green-600/10 border-green-600/20 text-green-700 dark:text-green-400',
-  },
-  {
-    key: 'paint_module_enabled', emoji: '🎨', title: 'Paint / Hardware',
-    desc: 'Color codes, shade mixing, litre-based pricing, surface type',
-    features: ['Color Codes', 'Shade Mixing', 'Litre Pricing', 'Surface Type'],
-    on: 'bg-rose-600', badge: 'bg-rose-600/10 border-rose-600/20 text-rose-700 dark:text-rose-400',
-  },
-  {
-    key: 'accounting_module_enabled', emoji: '🏦', title: 'Accounting / Finance',
-    desc: 'Chart of accounts, journal entries, profit & loss, balance sheet',
-    features: ['Chart of Accounts', 'Journal Entries', 'Profit & Loss', 'Balance Sheet'],
-    on: 'bg-emerald-600', badge: 'bg-emerald-600/10 border-emerald-600/20 text-emerald-700 dark:text-emerald-400',
-  },
-  {
-    key: 'warranty_module_enabled', emoji: '🛡️', title: 'Warranty Claims',
-    desc: 'Track items customers bring back under warranty — shows Warranty Claims in the menu',
-    features: ['Warranty Claims page', 'Claim status & history'],
-    on: 'bg-slate-700', badge: 'bg-slate-500/10 border-slate-500/20 text-slate-700 dark:text-slate-300',
-  },
-  {
-    key: 'dms_module_enabled', emoji: '🚚', title: 'Distribution',
-    desc: 'For distributors: route book, customer pricing and recovery',
-    features: ['Route Book', 'Customer Pricing', 'Route Recovery'],
-    on: 'bg-indigo-600', badge: 'bg-indigo-600/10 border-indigo-600/20 text-indigo-700 dark:text-indigo-400',
-  },
-  {
-    key: 'wholesale_module_enabled', emoji: '📦', title: 'Wholesale / Carton Sales',
-    desc: 'Set pieces-per-box on products and sell by boxes + pieces in the POS',
-    features: ['Pieces Per Box / Carton', 'Sell by Box + Piece', 'Wholesale Price Per Piece', 'Box Breakdown on Receipts'],
-    on: 'bg-sky-600', badge: 'bg-sky-600/10 border-sky-600/20 text-sky-700 dark:text-sky-400',
+    title: 'Extras', sub: 'Optional tools for running the shop.',
+    items: [
+      { key: 'accounting_module_enabled', name: 'Accounts & cash', icon: Landmark, what: 'Choose the cash or bank account on every sale, purchase and expense.', adds: ['Account picker when paying', 'Account balances'] },
+      { key: 'attendance_module_enabled', name: 'Staff attendance', icon: CalendarCheck, what: 'Mark daily attendance for employees.', adds: ['Attendance in Employees'] },
+      { key: 'urdu_module_enabled', name: 'Urdu product names', icon: Languages, what: 'Give products an Urdu name, shown on bills and lists.', adds: ['Urdu name field', 'Urdu on receipts'] },
+      { key: 'product_images_enabled', name: 'Product pictures', icon: ImageIcon, what: 'Add a photo to each product, shown on the sale screen.', adds: ['Photo on products', 'Pictures when selling'] },
+      { key: 'warranty_module_enabled', name: 'Warranty claims', icon: ShieldCheck, what: 'Track items customers bring back under warranty.', adds: ['Warranty Claims page'] },
+    ],
   },
 ];
 
-const INVOICE_STYLES = [
-  { value: 'thermal', icon: Printer, title: 'Thermal Receipt', desc: '72–80mm roll printer (XP-80C etc.) — compact receipt, same as desktop.' },
-  { value: 'formal',  icon: FileText, title: 'Formal A4 Invoice', desc: 'Full-page invoice with bill-to, terms and signatures — for laser/inkjet printers.' },
+const PAPER = [
+  { value: 'thermal', label: 'Thermal roll', sub: '80 mm' },
+  { value: 'a5', label: 'A5 page', sub: '148 × 210 mm' },
+  { value: 'a4', label: 'A4 page', sub: '210 × 297 mm' },
 ];
 
-// ── Shared field component ────────────────────────────────────────────────────
-function Field({ label, value, onChange, placeholder, type = 'text', disabled }) {
+// ── Look (copied from the desktop) ────────────────────────────────────────────
+function tint(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`; }
+function lighten(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (255 - v) * amt));
+  return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+}
+function IconTile({ color, icon: Icon, size = 28 }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{label}</label>
-      <input
-        type={type} value={value ?? ''} onChange={e => onChange?.(e.target.value)}
-        placeholder={placeholder} disabled={disabled}
-        className="h-9 px-3 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/40 disabled:opacity-60 disabled:cursor-not-allowed transition-shadow"
-      />
-    </div>
+    <span className="inline-flex shrink-0 items-center justify-center text-white"
+      style={{
+        width: size, height: size, borderRadius: Math.round(size * 0.3),
+        background: `linear-gradient(150deg, ${lighten(color, 0.22)}, ${color})`,
+        boxShadow: `0 ${Math.round(size / 6)}px ${Math.round(size / 2.4)}px -${Math.round(size / 4)}px ${tint(color, 0.75)}, inset 0 1px 0 rgba(255,255,255,.28)`,
+      }}>
+      <Icon size={Math.round(size * 0.5)} strokeWidth={2.1} />
+    </span>
   );
 }
-
-// ── Section card wrapper ──────────────────────────────────────────────────────
-function SectionCard({ icon: Icon, iconCls = 'text-primary', bgCls = 'bg-primary/10', title, subtitle, children }) {
+function SectionCard({ title, desc, icon: Icon, children }) {
   return (
-    <div className="rounded-xl border border-border/60 bg-card overflow-hidden">
-      <div className="flex items-center gap-2.5 px-5 pt-4 pb-3 border-b border-border/40">
-        <div className={cn('w-7 h-7 rounded-lg flex items-center justify-center shrink-0', bgCls)}>
-          <Icon size={14} className={iconCls} />
+    <section className="relative overflow-hidden rounded-[24px] border border-border/60 bg-card">
+      <header className="flex items-start gap-3 border-b border-border/50 px-6 pb-4 pt-5">
+        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-foreground/70"><Icon size={16} /></span>
+        <div className="min-w-0">
+          <h3 className="text-[15px] font-semibold leading-snug tracking-tight">{title}</h3>
+          {desc && <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">{desc}</p>}
         </div>
-        <div>
-          <p className="text-sm font-bold leading-none">{title}</p>
-          {subtitle && <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>}
-        </div>
+      </header>
+      <div className="px-6 py-5">{children}</div>
+    </section>
+  );
+}
+const inputCls = 'h-10 w-full rounded-xl border border-input bg-transparent px-3 text-sm shadow-sm outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
+function Label({ children }) { return <label className="text-[12.5px] font-medium text-foreground/75">{children}</label>; }
+function Field({ icon: Icon, label, value, onChange, placeholder, type = 'text', required, disabled }) {
+  return (
+    <div className="space-y-1.5">
+      <Label>{label}{required && <span className="ml-0.5 text-destructive">*</span>}</Label>
+      <div className="relative">
+        {Icon && <Icon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/60" />}
+        <input className={cn(inputCls, Icon && 'pl-9')} type={type} value={value ?? ''} placeholder={placeholder} disabled={disabled}
+          onChange={(e) => onChange?.(e.target.value)} />
       </div>
-      <div className="p-5">{children}</div>
+    </div>
+  );
+}
+function Toggle({ on, onClick, label }) {
+  return (
+    <button type="button" role="switch" aria-checked={!!on} aria-label={label} onClick={onClick}
+      className={cn('relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors', on ? 'bg-emerald-500' : 'bg-muted-foreground/25')}>
+      <span className={cn('inline-block h-5 w-5 rounded-full bg-white shadow transition-transform', on ? 'translate-x-[22px]' : 'translate-x-0.5')} />
+    </button>
+  );
+}
+function StatusPill({ label, value, tone = 'neutral' }) {
+  const dot = { success: 'bg-emerald-500', warning: 'bg-amber-500', danger: 'bg-red-500', neutral: 'bg-muted-foreground/40' }[tone];
+  return (
+    <div className="rounded-2xl border border-border/50 bg-muted/25 px-3.5 py-3">
+      <p className="text-[11.5px] font-medium text-muted-foreground">{label}</p>
+      <p className="mt-1 flex items-center gap-1.5 text-[15px] font-semibold tabular-nums tracking-tight"><span className={cn('h-2 w-2 shrink-0 rounded-full', dot)} />{value}</p>
+    </div>
+  );
+}
+const ghostBtn = 'inline-flex h-10 items-center gap-2 rounded-full border border-border/70 bg-background px-5 text-[13px] font-medium transition-colors hover:bg-muted/60 disabled:opacity-60';
+
+/** A real bill in an iframe. Formal pages are drawn at A4 width and scaled to fit. */
+function BillFrame({ html, style, maxHeight, className }) {
+  const boxRef = useRef(null);
+  const frameRef = useRef(null);
+  const [w, setW] = useState(0);
+  const [h, setH] = useState(400);
+  const pageW = style === 'formal' ? 794 : 300;
+  useEffect(() => {
+    const el = boxRef.current; if (!el) return undefined;
+    const ro = new ResizeObserver(() => setW(el.clientWidth)); ro.observe(el); setW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const scale = w ? Math.min(1, w / pageW) : 1;
+  const measure = () => { const d = frameRef.current?.contentDocument; if (d) setH(Math.max(200, d.documentElement.scrollHeight)); };
+  const shown = Math.ceil(h * scale);
+  return (
+    <div ref={boxRef} className={cn('relative overflow-hidden', className)} style={{ height: maxHeight ? Math.min(shown, maxHeight) : shown }}>
+      <iframe ref={frameRef} title="Bill preview" scrolling="no" onLoad={measure}
+        srcDoc={`${html}<style>@media screen{html{background:#fff!important}html,body{overflow:hidden!important}}</style>`}
+        className="absolute left-1/2 top-0 origin-top border-0 bg-white"
+        style={{ width: pageW, height: h, transform: `translateX(-50%) scale(${scale})`, pointerEvents: 'none' }} />
     </div>
   );
 }
 
-// ── Main component ────────────────────────────────────────────────────────────
+// ── Page ──────────────────────────────────────────────────────────────────────
 export default function SettingsPage() {
   const { user, refreshStatus } = useAuth();
   const { showToast } = useToast();
+  const navigate = useNavigate();
   const posView = usePosView();
-  const [activeTab, setActiveTab] = useState('general');
+  const { collections, list, pushEntity, pushBatch, bootstrap, historyLoaded, ensureFullHistory } = useDataStore();
+  const { modules, set: setModule } = useModuleSettings();
+  const shop = (() => { try { return list('settings')?.[0] || null; } catch { return null; } })();
 
-  // General
-  const [storeName, setStoreName] = useState(user?.store_name || '');
-  const [savingProfile, setSavingProfile] = useState(false);
+  const [activeTab, setActiveTab] = useState(() => { const v = readLocal(TAB_KEY, 'general'); return TABS.some((t) => t.id === v) ? v : 'general'; });
+  const [navQuery, setNavQuery] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  // Logo
-  const [logoPreview, setLogoPreview] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('osatech_receipt_settings') || '{}').store_logo || ''; }
-    catch { return ''; }
-  });
-  const logoInputRef = useRef(null);
+  // Shop-wide bill & store settings — the same fields the desktop keeps in its settings table.
+  const initial = () => {
+    const local = { ...getReceiptSettings(), ...readJson('osatech_receipt_settings') };
+    const s = shop || {};
+    const pick = (k, fb = '') => (s[k] != null && String(s[k]).trim() !== '' ? s[k] : (local[k] ?? fb));
+    return {
+      store_name: pick('store_name', user?.store_name || ''), store_phone: pick('store_phone'), store_address: pick('store_address', user?.store_address || ''),
+      owner_full_name: pick('owner_full_name', user?.owner_name || ''), owner_email: pick('owner_email'), store_logo: pick('store_logo'),
+      receipt_footer: pick('receipt_footer', 'Thank you for visiting!'), invoice_notes: pick('invoice_notes'),
+      ceo_name: pick('ceo_name'), show_ceo_on_bill: Number(s.show_ceo_on_bill ?? local.show_ceo_on_bill ?? 0) === 1 || s.show_ceo_on_bill === true,
+      invoice_style: pick('invoice_style', 'thermal') === 'formal' ? 'formal' : 'thermal', receipt_size: pick('receipt_size', 'thermal'),
+      low_stock_threshold: Number(s.low_stock_threshold ?? getLowStockThreshold()) || 0,
+    };
+  };
+  const [draft, setDraft] = useState(initial);
+  const [baseline, setBaseline] = useState(() => JSON.stringify(initial()));
+  const shopKey = shop ? JSON.stringify(shop) : '';
+  const lastShopKey = useRef(shopKey);
+  useEffect(() => {
+    // Settings changed on a counter PC while this page is open: take them in unless we're mid-edit.
+    if (shopKey === lastShopKey.current) return;
+    lastShopKey.current = shopKey;
+    if (JSON.stringify(draft) === baseline) { const next = initial(); setDraft(next); setBaseline(JSON.stringify(next)); }
+  }, [shopKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const update = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
 
-  // Security
-  const [posPin, setPosPin] = useState(getPosPin);
+  // Device-only settings (as on the desktop: the PIN belongs to this computer).
+  const [posPin, setPosPin] = useState(() => readLocal(POS_PIN_KEY, ''));
   const [showPin, setShowPin] = useState(false);
-
-  // Low stock
-  const threshold = useLowStockThreshold();
-  const [thresholdInput, setThresholdInput] = useState(threshold);
-
-  // Modules
-  const { modules, toggle: toggleModule } = useModuleSettings();
-
-  // Receipt
-  const [receipt, setReceipt] = useState(getReceiptSettings);
-  const updateReceipt = (key, val) => setReceipt(r => ({ ...r, [key]: val }));
-
-  // Notifications (WA template)
-  const [waTemplate, setWaTemplate] = useState(getWaTemplate);
-
-  // FBR
-  const [fbr, setFbr] = useState(() => ({
-    fbr_enabled: false, fbr_environment: 'sandbox', fbr_token: '',
-    fbr_seller_ntncnic: '', fbr_seller_strn: '', fbr_seller_business: '',
-    fbr_seller_province: '', fbr_seller_address: '',
-    ...getFbrSettings(),
-  }));
-  const updateFbr = (key, val) => setFbr(f => ({ ...f, [key]: val }));
-
-  // Reprint
-  const [reprintSearch, setReprintSearch] = useState('');
-  const [reprintDate, setReprintDate] = useState('today');
-  const [reprintStyle, setReprintStyle] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('osatech_receipt_settings') || '{}').invoice_style || 'thermal'; }
-    catch { return 'thermal'; }
+  const [waTemplate, setWaTemplate] = useState(() => readLocal(WA_TEMPLATE_KEY, DEFAULT_WA_TEMPLATE));
+  const fbrInitial = () => ({
+    fbr_enabled: false, fbr_environment: 'sandbox', fbr_token: '', fbr_seller_ntncnic: '', fbr_seller_strn: '',
+    fbr_seller_business: '', fbr_seller_province: '', fbr_seller_address: '', ...readJson(FBR_KEY),
   });
+  const [fbr, setFbr] = useState(fbrInitial);
+  const updateFbr = (k, v) => setFbr((f) => ({ ...f, [k]: v }));
+  const localSnap = (pin, wa, f) => JSON.stringify({ pin, wa, f });
+  const [localBase, setLocalBase] = useState(() => localSnap(readLocal(POS_PIN_KEY, ''), readLocal(WA_TEMPLATE_KEY, DEFAULT_WA_TEMPLATE), fbrInitial()));
+  const dirty = JSON.stringify(draft) !== baseline || localSnap(posPin, waTemplate, fbr) !== localBase;
 
-  // Backup
-  const { collections, pushBatch, bootstrap } = useDataStore();
+  const logoInputRef = useRef(null);
+  const handleLogoChange = (e) => {
+    const file = e.target.files?.[0]; e.target.value = '';
+    if (!file) return;
+    if (file.size > 1024 * 1024) { showToast('Pick an image under 1 MB', 'error'); return; }
+    const reader = new FileReader();
+    reader.onload = (ev) => update('store_logo', String(ev.target.result || ''));
+    reader.readAsDataURL(file);
+  };
+
+  const handleSave = async (e) => {
+    e?.preventDefault?.();
+    if (!String(draft.store_name || '').trim()) { showToast('Enter the store name', 'error'); setActiveTab('general'); return; }
+    if (posPin && !/^\d{4,6}$/.test(posPin)) { showToast('The PIN must be 4 to 6 digits', 'error'); return; }
+    setSaving(true);
+    try {
+      // 1) Shop-wide: the shop's synced settings (the counter PCs pick these up).
+      const row = shop || { id: 1 };
+      const payload = { ...row, id: row.id ?? 1, ...draft, show_ceo_on_bill: draft.show_ceo_on_bill ? 1 : 0, low_stock_threshold: Number(draft.low_stock_threshold) || 0 };
+      if (JSON.stringify(draft) !== baseline) await pushEntity('settings', 'update', payload);
+      // 2) This browser's copy (used before the shop's settings have loaded).
+      saveReceiptSettings({ ...readJson('osatech_receipt_settings'), ...draft });
+      setLowStockThreshold(Number(draft.low_stock_threshold) || 0);
+      if (posPin) localStorage.setItem(POS_PIN_KEY, posPin); else localStorage.removeItem(POS_PIN_KEY);
+      localStorage.setItem(WA_TEMPLATE_KEY, waTemplate);
+      localStorage.setItem(FBR_KEY, JSON.stringify(fbr));
+      // Store name also shows in the admin panel.
+      if (draft.store_name !== user?.store_name) {
+        try { await cloudApi.post('/instances/heartbeat', { store_name: draft.store_name }); await refreshStatus(); } catch { /* shown on next sign-in */ }
+      }
+      setBaseline(JSON.stringify(draft));
+      setLocalBase(localSnap(posPin, waTemplate, fbr));
+      showToast('Settings saved');
+    } catch (err) {
+      showToast(err?.message || 'Could not save — check the internet connection', 'error');
+    } finally { setSaving(false); }
+  };
+  const discard = () => {
+    const next = initial(); setDraft(next); setBaseline(JSON.stringify(next));
+    setPosPin(readLocal(POS_PIN_KEY, '')); setWaTemplate(readLocal(WA_TEMPLATE_KEY, DEFAULT_WA_TEMPLATE));
+    setFbr(fbrInitial());
+  };
+
+  // Ctrl+S saves, like the desktop.
+  const saveRef = useRef(handleSave); saveRef.current = handleSave;
+  useEffect(() => {
+    const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveRef.current(); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Staff
+  const [staff, setStaff] = useState({ owner: { name: 'Owner' }, users: [] });
+  const [current, setCurrent] = useState(getCurrentStaff);
+  useEffect(() => onStaffChange(setCurrent), []);
+  useEffect(() => { if (activeTab === 'users') fetchStaff({ fresh: true }).then(setStaff); }, [activeTab]);
+
+  // Backup / cloud
   const [importing, setImporting] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
-
-  // ── Handlers ────────────────────────────────────────────────────────────────
-
-  const handleSaveProfile = async (e) => {
-    e.preventDefault();
-    setSavingProfile(true);
-    try {
-      await cloudApi.post('/instances/heartbeat', { store_name: storeName });
-      await refreshStatus();
-      showToast('Store name updated');
-    } catch (err) {
-      showToast(err.response?.data?.error || 'Unable to save', 'error');
-    } finally { setSavingProfile(false); }
-  };
-
-  const handleLogoChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const dataUrl = ev.target.result;
-      setLogoPreview(dataUrl);
-      const next = { ...receipt, store_logo: dataUrl };
-      setReceipt(next);
-      saveReceiptSettings(next);
-      showToast('Logo saved');
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-
-  const removeLogo = () => {
-    setLogoPreview('');
-    const next = { ...receipt, store_logo: '' };
-    setReceipt(next);
-    saveReceiptSettings(next);
-    showToast('Logo removed');
-  };
-
-  const setInvoiceStyle = (style) => {
-    const next = { ...receipt, invoice_style: style };
-    setReceipt(next);
-    saveReceiptSettings(next);
-    showToast(`${style === 'formal' ? 'Formal A4' : 'Thermal'} style saved`);
-  };
-
-  const previewInvoiceStyle = (style) => {
-    const s = { ...receipt, invoice_style: style };
-    const html = buildInvoiceHtml({
-      saleId: 'DEMO',
-      date: new Date().toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' }),
-      items: [{ name: 'Sample Product A', qty: 2, price: 1200 }, { name: 'Sample Product B', qty: 1, price: 3500 }],
-      subtotal: 5900, discount: 0, total: 5900, amountPaid: 5900, balance: 0,
-      paymentMethod: 'cash', customerName: 'Ahmed Ali', customerPhone: '03001234567',
-      settings: { ...s, store_name: s.store_name || user?.store_name || 'My Store' },
-    });
-    const win = window.open('', '_blank');
-    if (!win) return;
-    win.document.open(); win.document.write(html); win.document.close();
-  };
-
-  const handleSaveReceipt = (e) => {
-    e.preventDefault();
-    saveReceiptSettings(receipt);
-    showToast('Receipt settings saved');
-  };
-
-  const handleSaveThreshold = (e) => {
-    e.preventDefault();
-    const v = Number(thresholdInput);
-    if (!Number.isFinite(v) || v < 0) { showToast('Enter a valid threshold', 'error'); return; }
-    setLowStockThreshold(v);
-    showToast('Low stock threshold updated');
-  };
-
-  const handleSavePin = (e) => {
-    e.preventDefault();
-    if (posPin && !/^\d{4,6}$/.test(posPin)) { showToast('PIN must be 4–6 digits', 'error'); return; }
-    if (posPin) { localStorage.setItem(POS_PIN_KEY, posPin); showToast('POS PIN saved'); }
-    else { localStorage.removeItem(POS_PIN_KEY); showToast('POS PIN removed'); }
-  };
-
-  const handleSaveWaTemplate = (e) => {
-    e.preventDefault();
-    localStorage.setItem(WA_TEMPLATE_KEY, waTemplate);
-    showToast('WhatsApp template saved');
-  };
-
-  const handleSaveFbr = (e) => {
-    e.preventDefault();
-    localStorage.setItem(FBR_KEY, JSON.stringify(fbr));
-    showToast('FBR settings saved');
-  };
-
-  // Backup
-  const allData = () => {
-    const out = {};
-    for (const [type, map] of Object.entries(collections)) out[type] = Array.from(map.values());
-    return out;
-  };
+  const allData = () => { const out = {}; for (const [type, map] of Object.entries(collections)) out[type] = Array.from(map.values()); return out; };
   const downloadBlob = (blob, filename) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
-  const handleClearCache = async () => {
-    setClearingCache(true);
-    try {
-      await clearDataCache();
-      await bootstrap({ force: true });
-      showToast('Cache cleared — data re-synced from server');
-    } catch {
-      showToast('Re-sync failed — check your connection', 'error');
-    } finally {
-      setClearingCache(false);
-    }
-  };
-
   const stamp = () => new Date().toISOString().slice(0, 10);
   const exportJson = () => {
-    downloadBlob(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), store: user?.store_name, data: allData() }, null, 2)], { type: 'application/json' }), `pos-backup-${stamp()}.json`);
+    downloadBlob(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), store: draft.store_name, data: allData() }, null, 2)], { type: 'application/json' }), `pos-backup-${stamp()}.json`);
     showToast('JSON backup downloaded');
   };
   const exportXlsx = async () => {
     const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
-    for (const [type, rows] of Object.entries(allData())) {
-      if (!rows.length) continue;
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), type.slice(0, 31));
-    }
+    for (const [type, rows] of Object.entries(allData())) { if (rows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), type.slice(0, 31)); }
     XLSX.writeFile(wb, `pos-backup-${stamp()}.xlsx`);
     showToast('Excel backup downloaded');
   };
@@ -375,10 +326,8 @@ export default function SettingsPage() {
     setImporting(true);
     try {
       let tables = {};
-      if (file.name.toLowerCase().endsWith('.json')) {
-        const parsed = JSON.parse(await file.text());
-        tables = parsed.data || parsed;
-      } else if (/\.(xlsx|xls)$/i.test(file.name)) {
+      if (file.name.toLowerCase().endsWith('.json')) { const parsed = JSON.parse(await file.text()); tables = parsed.data || parsed; }
+      else if (/\.(xlsx|xls)$/i.test(file.name)) {
         const XLSX = await import('xlsx');
         const wb = XLSX.read(await file.arrayBuffer());
         for (const name of wb.SheetNames) tables[name] = XLSX.utils.sheet_to_json(wb.Sheets[name]);
@@ -387,679 +336,649 @@ export default function SettingsPage() {
       for (const [rawName, rows] of Object.entries(tables)) {
         const type = rawName.endsWith('s') && IMPORTABLE.includes(rawName.slice(0, -1)) ? rawName.slice(0, -1) : rawName;
         if (!IMPORTABLE.includes(type) || !Array.isArray(rows)) continue;
-        for (const row of rows) {
-          if (!row || typeof row !== 'object' || !row.name) continue;
-          events.push({ entityType: type, operation: 'create', payload: { ...row } });
-        }
+        for (const row of rows) if (row && typeof row === 'object' && row.name) events.push({ entityType: type, operation: 'create', payload: { ...row } });
       }
-      if (!events.length) { showToast('No products/customers/vendors found', 'error'); return; }
+      if (!events.length) { showToast('No products, customers or vendors found in the file', 'error'); return; }
       for (let i = 0; i < events.length; i += 80) await pushBatch(events.slice(i, i + 80));
-      showToast(`Imported ${events.length} records — synced to cloud`);
-    } catch (err) {
-      showToast(err?.message || 'Import failed', 'error');
-    } finally { setImporting(false); }
+      showToast(`Imported ${events.length} records`);
+    } catch (err) { showToast(err?.message || 'Import failed', 'error'); }
+    finally { setImporting(false); }
+  };
+  const handleClearCache = async () => {
+    setClearingCache(true);
+    try { await clearDataCache(); await bootstrap({ force: true }); showToast('Downloaded a fresh copy from the cloud'); }
+    catch { showToast('Could not download — check the internet connection', 'error'); }
+    finally { setClearingCache(false); }
   };
 
-  // ── Reprint helpers ──────────────────────────────────────────────────────────
-  const reprintSales = useMemo(() => {
-    const salesArr = Array.from((collections.sales || new Map()).values());
-    const now = new Date();
-    const startOf = (d) => { const x = new Date(d); x.setHours(0,0,0,0); return x; };
-    const cutoff = reprintDate === 'today'
-      ? startOf(now)
-      : reprintDate === 'week'
-        ? new Date(now.getTime() - 7 * 86400000)
-        : reprintDate === 'month'
-          ? new Date(now.getFullYear(), now.getMonth(), 1)
-          : null;
+  // Print studio
+  const sampleSettings = useMemo(() => ({ ...draft, show_ceo_on_bill: draft.show_ceo_on_bill ? 1 : 0 }), [draft]);
+  const thermalHtml = useMemo(() => (activeTab === 'receipt' ? buildSampleBillHtml(sampleSettings, 'thermal') : ''), [activeTab, sampleSettings]);
+  const formalHtml = useMemo(() => (activeTab === 'receipt' ? buildSampleBillHtml(sampleSettings, 'formal') : ''), [activeTab, sampleSettings]);
+  const billStyle = draft.invoice_style === 'formal' ? 'formal' : 'thermal';
+  const sampleHtml = billStyle === 'formal' ? formalHtml : thermalHtml;
+  const checkHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>@page{margin:0;size:80mm auto}body{margin:0;padding:4mm;width:72mm;font-family:Arial,Helvetica,sans-serif;color:#000}</style></head><body>
+    <div style="border:2px solid #000;padding:5px;text-align:center;font-weight:900;font-size:14px">PRINTER CHECK</div>
+    <div style="display:flex;justify-content:space-between;font-weight:900;font-size:12px;margin:6px 0 2px"><span>|&lt; LEFT</span><span>RIGHT &gt;|</span></div>
+    <div style="display:flex;height:10px;border-left:2px solid #000;border-right:2px solid #000">${Array.from({ length: 14 }, (_, i) => `<div style="flex:1;border-right:1px solid #000;height:${i % 2 ? 6 : 10}px"></div>`).join('')}</div>
+    <p style="font-size:10px;margin:2px 0 8px;text-align:center">If both edge marks printed, the paper width is right.</p>
+    <p style="font-weight:400;font-size:12px;margin:2px 0">Normal text 0123456789</p>
+    <p style="font-weight:700;font-size:12px;margin:2px 0">Bold text PKR 1,234,567</p>
+    <p style="font-weight:900;font-size:17px;margin:4px 0">TOTAL PKR 99,999</p>
+    <p style="font-size:15px;margin:4px 0;text-align:right;font-family:'Noto Nastaliq Urdu','Jameel Noori Nastaleeq',serif" dir="rtl">اردو ٹیسٹ — شکریہ</p>
+    <div style="border-top:2px dashed #000;margin-top:6px;padding-top:4px;font-size:10px;text-align:center">${String(draft.store_name || 'Your shop').replace(/[<>&]/g, '')} · ${new Date().toLocaleString('en-PK')}</div></body></html>`;
 
-    const q = reprintSearch.toLowerCase().trim();
-    return salesArr
-      .filter(s => {
-        if (cutoff && new Date(s.date_created) < cutoff) return false;
-        if (!q) return true;
-        const cust = s.customer_id ? (collections.customers || new Map()).get(String(s.customer_id)) : null;
-        return (
-          String(s.id).includes(q) ||
-          String(Math.round(Number(s.total))).includes(q) ||
-          (cust?.name || '').toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => new Date(b.date_created) - new Date(a.date_created))
-      .slice(0, 100);
-  }, [collections, reprintSearch, reprintDate]);
-
-  const handleReprint = (sale) => {
-    const saleItems = Array.from((collections.sale_items || new Map()).values())
-      .filter(si => String(si.sale_id) === String(sale.id));
-    const cust = sale.customer_id
-      ? (collections.customers || new Map()).get(String(sale.customer_id))
-      : null;
-    const rs = getReceiptSettings();
-    const subtotal = Number(sale.total) + Number(sale.discount || 0);
-    printInvoice({
-      style: reprintStyle,
-      docType: 'INVOICE',
-      docNumber: sale.id,
-      date: new Date(sale.date_created).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' }),
-      company: {
-        name: rs.store_name || user?.store_name || 'My Store',
-        address: rs.store_address || '',
-        phone: rs.store_phone || '',
-      },
-      party: cust ? { label: 'Customer', name: cust.name, phone: cust.phone || '' } : undefined,
-      items: saleItems.map(si => ({
-        name: si.product_name || si.name || 'Item',
-        qty: Number(si.quantity) || 1,
-        unitPrice: Number(si.price || si.unit_price || 0),
-        total: Number(si.price || si.unit_price || 0) * (Number(si.quantity) || 1),
-      })),
-      totals: [
-        ...(Number(sale.discount) > 0 ? [{ label: 'Subtotal', value: subtotal, tone: 'muted' }, { label: 'Discount', value: Number(sale.discount), tone: 'muted' }] : []),
-        { label: 'TOTAL', value: Number(sale.total), emphasis: true },
-      ],
-      status: isCancelled(sale)
-        ? { label: 'CANCELLED', tone: 'destructive' }
-        : Number(sale.remaining || 0) > 0.5
-          ? { label: 'PARTIAL PAYMENT', tone: 'warning' }
-          : { label: 'PAID', tone: 'success' },
-      notes: rs.receipt_footer || '',
-    });
+  // ── Nav ─────────────────────────────────────────────────────────────────────
+  const visibleTabs = TABS;
+  const meta = TABS.find((t) => t.id === activeTab) || TABS[0];
+  const groupOf = (id) => NAV_GROUPS.find((g) => g.tabs.includes(id))?.label || '';
+  const q = navQuery.trim().toLowerCase();
+  const matches = (t) => !q || `${t.label} ${t.desc} ${t.keywords}`.toLowerCase().includes(q);
+  const pickTab = (id) => {
+    setActiveTab(id);
+    try { localStorage.setItem(TAB_KEY, id); } catch { /* ignore */ }
+    window.scrollTo?.({ top: 0, behavior: 'smooth' });
   };
+  const plan = user?.license_plan;
+  const planLabel = plan === 'lifetime' ? 'Lifetime license'
+    : plan && plan !== 'none' && plan !== 'free' ? `${plan.charAt(0).toUpperCase()}${plan.slice(1)} plan` : 'No license';
+  const daysLeft = user?.license_expiry ? Math.ceil((new Date(user.license_expiry).getTime() - Date.now()) / 86400000) : null;
+  const licenseWarn = plan !== 'lifetime' && daysLeft != null && daysLeft <= 7;
+  const recordCount = useMemo(() => Object.values(collections).reduce((n, m) => n + (m?.size || 0), 0), [collections]);
 
-  // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col gap-6 max-w-5xl pb-10">
+    <div className="mx-auto w-full max-w-[1220px] pb-10 pt-2">
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
 
-      {/* Page header */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">System Settings</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">Configure your store, receipts, and data preferences</p>
-      </div>
-
-      <div className="flex flex-col lg:flex-row gap-5">
-
-        {/* ── Sidebar nav ── */}
-        <nav className="lg:w-[196px] shrink-0 flex flex-row lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible pb-1 lg:pb-0 lg:sticky lg:top-4 lg:self-start">
-          {TABS.map(tab => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  'flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all duration-150 whitespace-nowrap lg:whitespace-normal group',
-                  isActive
-                    ? 'bg-primary/10 text-primary border border-primary/20 shadow-sm'
-                    : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground border border-transparent'
-                )}>
-                <div className={cn('w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors', isActive ? 'bg-primary/15' : 'bg-muted/60 group-hover:bg-accent')}>
-                  <Icon size={14} />
-                </div>
-                <div className="min-w-0 hidden lg:block">
-                  <p className={cn('text-xs font-semibold leading-none', isActive && 'font-bold')}>{tab.label}</p>
-                  <p className="text-[10px] text-muted-foreground/70 mt-0.5 leading-none">{tab.desc}</p>
-                </div>
-                <span className="lg:hidden text-xs font-semibold">{tab.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* ── Tab content ── */}
-        <div className="flex-1 min-w-0 space-y-5">
-
-      {/* ── GENERAL ── */}
-      {activeTab === 'general' && (
-        <>
-          <SectionCard icon={Building2} title="Store Profile" subtitle="Business identity shown to customers">
-            <form onSubmit={handleSaveProfile} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="flex items-center justify-between sm:col-span-2 -mt-1 mb-1">
-                <p className="text-xs text-muted-foreground">Instance: <span className="font-mono">{user?.instance_id}</span></p>
-                <Badge tone={statusTone[user?.approval_status] || 'gray'}>{user?.approval_status}</Badge>
-              </div>
-              <Field label="Business / Store name" value={storeName} onChange={setStoreName} />
-              <Field label="Owner name" value={user?.owner_name || ''} onChange={() => {}} disabled />
-              <Field label="Mobile (login)" value={user?.mobile || ''} onChange={() => {}} disabled />
-              <Field label="Store address" value={user?.store_address || ''} onChange={() => {}} disabled />
-              <div className="sm:col-span-2 flex items-center gap-3">
-                <button type="submit" disabled={savingProfile}
-                  className="h-9 px-5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-50 transition-opacity">
-                  {savingProfile ? 'Saving…' : 'Save Store Name'}
-                </button>
-                <p className="text-xs text-muted-foreground">Owner, mobile & address are set at registration.</p>
-              </div>
-            </form>
-          </SectionCard>
-
-          {/* Store Logo */}
-          <SectionCard icon={Image} title="Store Logo" subtitle="Appears on printed invoices and receipts">
-            <div className="flex items-start gap-5">
-              {logoPreview ? (
-                <div className="relative shrink-0">
-                  <img src={logoPreview} alt="Store logo" className="w-24 h-24 rounded-xl object-cover border border-border/50 shadow-sm" />
-                  <button type="button" onClick={removeLogo}
-                    className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-destructive text-white flex items-center justify-center shadow-sm hover:opacity-80 transition-opacity">
-                    <Trash2 size={11} />
-                  </button>
-                </div>
-              ) : (
-                <div className="w-24 h-24 rounded-xl border-2 border-dashed border-border/50 flex flex-col items-center justify-center bg-muted/20 shrink-0 gap-1">
-                  <Store size={22} className="text-muted-foreground/40" />
-                  <p className="text-[9px] text-muted-foreground/60 font-medium">No logo</p>
-                </div>
-              )}
-              <div className="flex flex-col gap-2.5 pt-1">
-                <p className="text-sm text-muted-foreground leading-relaxed">Upload your store logo — it will appear at the top of printed invoices and thermal receipts.</p>
-                <input ref={logoInputRef} type="file" accept="image/*" className="hidden" onChange={handleLogoChange} />
-                <button type="button" onClick={() => logoInputRef.current?.click()}
-                  className="self-start h-8 px-4 rounded-lg border border-border bg-background text-xs font-semibold hover:bg-muted/60 transition-colors">
-                  {logoPreview ? 'Change Logo' : 'Upload Logo'}
-                </button>
-                <p className="text-[10px] text-muted-foreground">PNG or JPG recommended. Saved on this device only.</p>
-              </div>
+        {/* ── Sidebar ── */}
+        <aside className="shrink-0 rounded-[26px] border border-border/50 bg-muted/35 p-3 dark:bg-muted/20 lg:sticky lg:top-2 lg:max-h-[calc(100vh-5.5rem)] lg:w-[264px] lg:overflow-y-auto [scrollbar-width:thin]">
+          <div className="flex items-center gap-3 rounded-[18px] border border-border/50 bg-card p-3 shadow-[0_1px_2px_rgba(15,23,42,0.05)]">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted/60 ring-1 ring-border/50">
+              {draft.store_logo ? <img src={draft.store_logo} alt="" className="h-full w-full object-contain p-1" /> : <Store size={20} className="text-muted-foreground/60" />}
             </div>
-          </SectionCard>
-
-          {/* Account */}
-          <SectionCard icon={CreditCard} title="Account" subtitle="Cloud account details">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="rounded-lg bg-muted/30 border border-border/40 p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1">Instance ID</p>
-                <p className="font-mono text-xs break-all">{user?.instance_id}</p>
-              </div>
-              <div className="rounded-lg bg-muted/30 border border-border/40 p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">Approval Status</p>
-                <Badge tone={statusTone[user?.approval_status] || 'gray'}>{user?.approval_status}</Badge>
-              </div>
-            </div>
-          </SectionCard>
-        </>
-      )}
-
-      {/* ── RECEIPT & PRINT ── */}
-      {activeTab === 'receipt' && (
-        <SectionCard icon={Printer} title="Receipt & Printer" subtitle="Paper format and invoice content">
-          <form onSubmit={handleSaveReceipt} className="flex flex-col gap-6">
-            {/* Invoice style */}
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-3">Invoice Style</p>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {INVOICE_STYLES.map((opt) => (
-                  <div key={opt.value} className="flex flex-col gap-1.5">
-                    <button type="button" onClick={() => setInvoiceStyle(opt.value)}
-                      className={cn(
-                        'flex flex-col p-4 rounded-xl border-2 text-left transition-all',
-                        receipt.invoice_style === opt.value
-                          ? 'border-primary bg-primary/5 shadow-sm'
-                          : 'border-border/50 hover:border-primary/30 hover:bg-muted/30'
-                      )}>
-                      <div className="flex items-center gap-2 mb-1.5">
-                        <opt.icon size={15} className={receipt.invoice_style === opt.value ? 'text-primary' : 'text-muted-foreground'} />
-                        <span className="text-sm font-semibold">{opt.title}</span>
-                        {receipt.invoice_style === opt.value && (
-                          <span className="ml-auto text-[10px] font-bold text-primary bg-primary/10 px-1.5 py-0.5 rounded">Active</span>
-                        )}
-                      </div>
-                      <span className="text-xs text-muted-foreground">{opt.desc}</span>
-                    </button>
-                    <button type="button" onClick={() => previewInvoiceStyle(opt.value)}
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary px-2 py-1 rounded-lg hover:bg-primary/5 transition-colors self-start">
-                      <Eye size={11} /> Preview {opt.title}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Fields */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Store name on receipt" value={receipt.store_name} onChange={v => updateReceipt('store_name', v)} placeholder={user?.store_name || 'My Store'} />
-              <Field label="Store phone" value={receipt.store_phone} onChange={v => updateReceipt('store_phone', v)} placeholder="03xx-xxxxxxx" />
-              <div className="sm:col-span-2">
-                <Field label="Store address" value={receipt.store_address} onChange={v => updateReceipt('store_address', v)} placeholder="Shop #, Market, City" />
-              </div>
-              <Field label="Receipt footer" value={receipt.receipt_footer} onChange={v => updateReceipt('receipt_footer', v)} />
-              <Field label="Invoice notes / terms" value={receipt.invoice_notes} onChange={v => updateReceipt('invoice_notes', v)} placeholder="Thank you…" />
-            </div>
-
-            <p className="text-xs text-muted-foreground p-3 rounded-xl bg-muted/30 border border-border/40">
-              Printing opens the browser print dialog — select your thermal printer (72mm paper pre-set) or <strong>Save as PDF</strong>. Settings are saved on this device.
-            </p>
-            <button type="submit" className="self-start h-9 px-5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold">
-              Save Receipt Settings
-            </button>
-          </form>
-        </SectionCard>
-      )}
-
-      {/* ── SALES SCREEN ── */}
-      {activeTab === 'sales' && (
-        <SectionCard icon={ShoppingCart} title="Product display" subtitle="How products appear on the Sales screen">
-          <div className="grid gap-3 sm:grid-cols-2 max-w-2xl" role="radiogroup" aria-label="Product display">
-            {[
-              { key: 'list', icon: ListIcon, title: 'List', desc: 'One product per row with stock and price columns. Fast to scan through long product lists.' },
-              { key: 'cards', icon: LayoutGrid, title: 'Cards (like the desktop POS)', desc: 'Product cards in a grid, the same layout as the counter app. Easy to tap on a touch screen.' },
-            ].map((o) => (
-              <button key={o.key} type="button" role="radio" aria-checked={posView === o.key}
-                onClick={() => { setPosView(o.key); showToast(o.key === 'cards' ? 'Sales screen will show product cards' : 'Sales screen will show a list'); }}
-                className={`relative text-left rounded-xl border p-4 transition-all ${posView === o.key ? 'border-primary ring-1 ring-primary/30 bg-primary/[0.04]' : 'border-border hover:bg-muted/40'}`}>
-                {posView === o.key && <span className="absolute right-3 top-3 h-5 w-5 rounded-full bg-primary text-primary-foreground inline-flex items-center justify-center"><Check size={12} /></span>}
-                <o.icon size={18} className={posView === o.key ? 'text-primary' : 'text-muted-foreground'} />
-                <p className="mt-2 text-sm font-semibold text-foreground">{o.title}</p>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{o.desc}</p>
-              </button>
-            ))}
-          </div>
-          <p className="mt-3 text-xs text-muted-foreground">Saved on this device. Takes effect on the Sales screen immediately.</p>
-        </SectionCard>
-      )}
-
-      {/* ── SECURITY ── */}
-      {activeTab === 'security' && (
-        <>
-          <SectionCard icon={Bell} iconCls="text-amber-600" bgCls="bg-amber-500/10" title="Inventory Alert" subtitle="Low stock notification threshold">
-            <form onSubmit={handleSaveThreshold} className="flex flex-col gap-4 max-w-xs">
-              <Field label="Low stock threshold (units)" type="number" value={thresholdInput} onChange={setThresholdInput} />
-              <p className="text-xs text-muted-foreground">Products at or below this quantity show a low-stock badge on Dashboard, Products and POS.</p>
-              <button type="submit" className="self-start h-9 px-5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold">
-                Save Threshold
-              </button>
-            </form>
-          </SectionCard>
-
-          <SectionCard icon={Lock} iconCls="text-red-600" bgCls="bg-red-500/10" title="POS Access PIN" subtitle="Require a PIN before staff can use the checkout screen">
-            <form onSubmit={handleSavePin} className="flex flex-col gap-4 max-w-xs">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">PIN (4–6 digits)</label>
-                <div className="relative">
-                  <input
-                    type={showPin ? 'text' : 'password'}
-                    value={posPin} onChange={e => setPosPin(e.target.value)}
-                    placeholder="Leave blank to disable"
-                    maxLength={6}
-                    className="h-9 pl-3 pr-10 w-full rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/40 font-mono tracking-[0.3em]"
-                  />
-                  <button type="button" onClick={() => setShowPin(v => !v)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors">
-                    {showPin ? <EyeOff size={14} /> : <Eye size={14} />}
-                  </button>
-                </div>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                When set, staff must enter this PIN before using the POS checkout screen. Leave blank to disable PIN protection. Saved on this device only.
-              </p>
-              <div className="flex gap-2">
-                <button type="submit" className="h-9 px-5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold">
-                  Save PIN
-                </button>
-                {posPin && (
-                  <button type="button"
-                    onClick={() => { setPosPin(''); localStorage.removeItem(POS_PIN_KEY); showToast('PIN removed'); }}
-                    className="h-9 px-4 rounded-lg border border-border bg-background text-sm text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors font-semibold">
-                    Remove PIN
-                  </button>
-                )}
-              </div>
-            </form>
-          </SectionCard>
-        </>
-      )}
-
-      {/* ── MODULES ── */}
-      {activeTab === 'modules' && (
-        <SectionCard icon={Puzzle} title="Business Modules" subtitle="Enable the features that match your shop type — each adds specialised product fields">
-          <div className="divide-y divide-border/30 -mx-1">
-            {MODULES.map(m => (
-              <div key={m.key} className="py-4 px-1">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className={cn('w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-lg border', m.badge)}>
-                      {m.emoji}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold leading-none">{m.title}</p>
-                      <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{m.desc}</p>
-                    </div>
-                  </div>
-                  <button type="button" onClick={() => toggleModule(m.key)}
-                    className={cn(
-                      'relative inline-flex h-7 w-12 items-center rounded-full transition-colors duration-200 focus:outline-none shrink-0 mt-0.5',
-                      modules[m.key] ? m.on : 'bg-muted'
-                    )}>
-                    <span className={cn(
-                      'inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition-transform duration-200',
-                      modules[m.key] ? 'translate-x-6' : 'translate-x-1'
-                    )} />
-                  </button>
-                </div>
-                {modules[m.key] && m.features && (
-                  <div className="mt-3 ml-12 flex flex-wrap gap-1.5">
-                    {m.features.map(f => (
-                      <span key={f} className={cn('inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border', m.badge)}>
-                        ✓ {f}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </SectionCard>
-      )}
-
-      {/* ── NOTIFICATIONS ── */}
-      {activeTab === 'notifications' && (
-        <SectionCard icon={MessageSquare} iconCls="text-green-600" bgCls="bg-green-500/10"
-          title="WhatsApp Message Template"
-          subtitle="Customize the message sent when you tap the WhatsApp button on a sale or purchase card">
-          <form onSubmit={handleSaveWaTemplate} className="flex flex-col gap-4">
-            <div className="flex flex-wrap gap-2">
-              {['{customer}', '{store}', '{total}', '{balance}', '{sale_id}', '{date}'].map(v => (
-                <button key={v} type="button"
-                  onClick={() => setWaTemplate(t => t + v)}
-                  className="h-6 px-2 rounded-md bg-muted border border-border/60 text-[10px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors">
-                  {v}
-                </button>
-              ))}
-              <span className="self-center text-[10px] text-muted-foreground">← click to insert variable</span>
-            </div>
-
-            <textarea
-              rows={7}
-              value={waTemplate}
-              onChange={e => setWaTemplate(e.target.value)}
-              className="w-full rounded-xl border border-border bg-background p-3 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary/40 resize-none"
-            />
-
-            {/* Live preview */}
-            <div className="p-4 rounded-xl bg-[#e7fbd9] dark:bg-[#1a3020] border border-[#cdf4a8]/60 dark:border-[#2d5a2d]/60">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-green-700 dark:text-green-400 mb-2">Preview</p>
-              <p className="text-sm whitespace-pre-line text-gray-800 dark:text-gray-200 leading-relaxed">
-                {waTemplate
-                  .replace('{customer}', 'Ahmed Ali')
-                  .replace('{store}', user?.store_name || 'My Store')
-                  .replace('{total}', '5,500')
-                  .replace('{balance}', '2,000')
-                  .replace('{sale_id}', '9012')
-                  .replace('{date}', new Date().toLocaleDateString('en-PK'))
-                }
-              </p>
-            </div>
-
-            <div className="flex gap-2">
-              <button type="submit" className="h-9 px-5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold">
-                Save Template
-              </button>
-              <button type="button"
-                onClick={() => setWaTemplate(DEFAULT_WA_TEMPLATE)}
-                className="h-9 px-4 rounded-lg border border-border bg-background text-sm text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors font-semibold">
-                Reset to Default
-              </button>
-            </div>
-          </form>
-        </SectionCard>
-      )}
-
-      {/* ── FBR ── */}
-      {activeTab === 'fbr' && (
-        <SectionCard icon={Receipt} iconCls="text-emerald-600" bgCls="bg-emerald-500/10"
-          title="FBR Digital Invoicing"
-          subtitle="Pakistan Federal Board of Revenue — IRIS portal integration">
-          <form onSubmit={handleSaveFbr} className="flex flex-col gap-5">
-            {/* Enable toggle */}
-            <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-muted/20 border border-border/50">
-              <div>
-                <p className="text-sm font-semibold">Enable FBR Integration</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Generates FBR-compliant invoice numbers and submits to the IRIS portal</p>
-              </div>
-              <button type="button" onClick={() => updateFbr('fbr_enabled', !fbr.fbr_enabled)}
-                className={cn(
-                  'relative inline-flex h-7 w-12 items-center rounded-full transition-colors duration-200 focus:outline-none shrink-0',
-                  fbr.fbr_enabled ? 'bg-emerald-600' : 'bg-muted'
-                )}>
-                <span className={cn('inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition-transform duration-200', fbr.fbr_enabled ? 'translate-x-6' : 'translate-x-1')} />
-              </button>
-            </div>
-
-            {/* Environment selector */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Environment</label>
-              <div className="flex gap-2 max-w-xs">
-                {['sandbox', 'production'].map(env => (
-                  <button key={env} type="button" onClick={() => updateFbr('fbr_environment', env)}
-                    className={cn(
-                      'flex-1 h-9 rounded-lg border text-xs font-semibold capitalize transition-all',
-                      fbr.fbr_environment === env
-                        ? env === 'production' ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm' : 'bg-primary border-primary text-primary-foreground shadow-sm'
-                        : 'border-border bg-background text-muted-foreground hover:border-primary/40'
-                    )}>
-                    {env === 'production' ? '🟢 Production' : '🧪 Sandbox'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="FBR API Token" value={fbr.fbr_token} onChange={v => updateFbr('fbr_token', v)} placeholder="Your IRIS API token" type="password" />
-              <Field label="NTN / CNIC" value={fbr.fbr_seller_ntncnic} onChange={v => updateFbr('fbr_seller_ntncnic', v)} placeholder="0000000-0" />
-              <Field label="STRN (Sales Tax No.)" value={fbr.fbr_seller_strn} onChange={v => updateFbr('fbr_seller_strn', v)} placeholder="00-00-0000-000-00" />
-              <Field label="Business Name (as on FBR)" value={fbr.fbr_seller_business} onChange={v => updateFbr('fbr_seller_business', v)} placeholder="As registered with FBR" />
-              <Field label="Province" value={fbr.fbr_seller_province} onChange={v => updateFbr('fbr_seller_province', v)} placeholder="Punjab / Sindh / KPK…" />
-              <Field label="Business Address (FBR)" value={fbr.fbr_seller_address} onChange={v => updateFbr('fbr_seller_address', v)} placeholder="As registered with FBR" />
-            </div>
-
-            <p className="text-xs p-3 rounded-xl bg-amber-500/5 border border-amber-500/20 text-amber-800 dark:text-amber-300">
-              <strong>Note:</strong> FBR submission requires a live internet connection to the IRIS portal. Use <em>Sandbox</em> for testing — Production submissions are legally binding tax invoices. Settings are saved on this device.
-            </p>
-            <button type="submit" className="self-start h-9 px-5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold">
-              Save FBR Settings
-            </button>
-          </form>
-        </SectionCard>
-      )}
-
-      {/* ── BACKUP ── */}
-      {activeTab === 'backup' && (
-        <SectionCard icon={Database} title="Backup & Import" subtitle="Export your data or restore from a previous backup">
-          <div className="flex flex-col gap-6">
-            {/* Export */}
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1.5 flex items-center gap-1.5">
-                <Download size={11} /> Export / Backup
-              </p>
-              <p className="text-xs text-muted-foreground mb-3">
-                Download everything synced to this account — sales, purchases, products, customers, vendors, payments and more.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={exportJson}
-                  className="h-9 px-4 rounded-lg border border-border bg-background text-xs font-semibold hover:bg-muted/60 transition-colors flex items-center gap-1.5">
-                  <FileJson size={13} /> Export JSON
-                </button>
-                <button type="button" onClick={exportXlsx}
-                  className="h-9 px-4 rounded-lg border border-border bg-background text-xs font-semibold hover:bg-muted/60 transition-colors flex items-center gap-1.5">
-                  <FileSpreadsheet size={13} /> Export Excel (.xlsx)
-                </button>
-              </div>
-            </div>
-
-            {/* Import */}
-            <div className="border-t border-border/40 pt-5">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1.5 flex items-center gap-1.5">
-                <Upload size={11} /> Import
-              </p>
-              <p className="text-xs text-muted-foreground mb-3">
-                Import <strong>products, customers and vendors</strong> from a JSON or Excel backup. Records sync to the cloud and appear on the desktop app too.
-                Sales/purchase history import and <code className="font-mono">.db</code> files are handled by the desktop app (Settings → Backup there).
-              </p>
-              <label className={cn(
-                'inline-flex items-center gap-2 h-9 px-4 rounded-lg border border-border bg-background text-xs font-semibold cursor-pointer hover:bg-muted/60 transition-colors',
-                importing && 'opacity-50 pointer-events-none'
-              )}>
-                <Database size={13} /> {importing ? 'Importing…' : 'Choose .json / .xlsx file'}
-                <input type="file" accept=".json,.xlsx,.xls" className="hidden"
-                  onChange={e => { handleImportFile(e.target.files?.[0]); e.target.value = ''; }} />
-              </label>
-            </div>
-
-            {/* Force Re-sync */}
-            <div className="border-t border-border/40 pt-5">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1.5 flex items-center gap-1.5">
-                <RefreshCw size={11} /> Force Re-sync
-              </p>
-              <p className="text-xs text-muted-foreground mb-3">
-                If your data looks stale or out of sync, clear the local cache and pull everything fresh from the server. This won't delete any data — it just re-downloads it.
-              </p>
-              <button
-                type="button"
-                onClick={handleClearCache}
-                disabled={clearingCache}
-                className={cn(
-                  'h-9 px-4 rounded-lg border text-xs font-semibold flex items-center gap-2 transition-colors',
-                  clearingCache
-                    ? 'border-border bg-muted text-muted-foreground cursor-not-allowed opacity-60'
-                    : 'border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10'
-                )}
-              >
-                <RefreshCw size={13} className={clearingCache ? 'animate-spin' : ''} />
-                {clearingCache ? 'Clearing cache & re-syncing…' : 'Clear local cache & re-sync'}
-              </button>
+            <div className="min-w-0">
+              <p className="truncate text-[14px] font-semibold tracking-tight">{draft.store_name || 'Your shop'}</p>
+              <p className="truncate text-[11.5px] text-muted-foreground">{planLabel} · Web POS</p>
             </div>
           </div>
-        </SectionCard>
-      )}
 
-      {/* ── REPRINT ── */}
-      {activeTab === 'reprint' && (
-        <SectionCard icon={RotateCcw} title="Reprint Invoice" subtitle="Find any past sale and print directly — no file saved to your computer">
-          <div className="flex flex-col gap-4">
-            {/* Controls row */}
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Style toggle */}
-              <div className="flex rounded-lg border border-border overflow-hidden shrink-0">
-                {[{ v: 'thermal', l: '🖨 Thermal' }, { v: 'formal', l: '📄 A4' }].map(({ v, l }) => (
-                  <button key={v} type="button" onClick={() => setReprintStyle(v)}
-                    className={cn(
-                      'h-8 px-3 text-xs font-semibold transition-all',
-                      reprintStyle === v ? 'bg-primary text-primary-foreground' : 'bg-background text-muted-foreground hover:text-foreground'
-                    )}>
-                    {l}
-                  </button>
-                ))}
-              </div>
+          <div className="relative mt-3">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/60" />
+            <input value={navQuery} onChange={(e) => setNavQuery(e.target.value)} placeholder="Search settings"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { const first = visibleTabs.find(matches); if (first) pickTab(first.id); }
+                if (e.key === 'Escape') setNavQuery('');
+              }}
+              className="h-9 w-full rounded-xl border border-border/50 bg-card pl-8 pr-8 text-[13px] outline-none placeholder:text-muted-foreground/60 focus:ring-2 focus:ring-primary/25" />
+            {navQuery && (
+              <button type="button" onClick={() => setNavQuery('')} aria-label="Clear search" className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"><X size={12} /></button>
+            )}
+          </div>
 
-              {/* Date filter */}
-              <div className="flex rounded-lg border border-border overflow-hidden shrink-0">
-                {[{ v: 'today', l: 'Today' }, { v: 'week', l: '7 days' }, { v: 'month', l: 'Month' }, { v: 'all', l: 'All' }].map(({ v, l }) => (
-                  <button key={v} type="button" onClick={() => setReprintDate(v)}
-                    className={cn(
-                      'h-8 px-3 text-xs font-semibold transition-all',
-                      reprintDate === v ? 'bg-primary text-primary-foreground' : 'bg-background text-muted-foreground hover:text-foreground'
-                    )}>
-                    {l}
-                  </button>
-                ))}
-              </div>
+          <nav className="mt-3 space-y-4" aria-label="Settings sections">
+            {NAV_GROUPS.map((g) => {
+              const items = visibleTabs.filter((t) => g.tabs.includes(t.id) && matches(t));
+              if (!items.length) return null;
+              return (
+                <div key={g.label}>
+                  <p className="px-2.5 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/70">{g.label}</p>
+                  <div className="grid grid-cols-2 gap-0.5 sm:grid-cols-3 lg:grid-cols-1">
+                    {items.map((t) => {
+                      const active = t.id === activeTab;
+                      const badge = t.id === 'license' && licenseWarn ? `${Math.max(0, daysLeft)}d` : null;
+                      return (
+                        <button key={t.id} type="button" onClick={() => pickTab(t.id)} aria-current={active ? 'page' : undefined}
+                          className={cn('group relative flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-all duration-150',
+                            active ? 'bg-card text-foreground shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-border/60' : 'text-foreground/75 hover:bg-foreground/[0.045] hover:text-foreground')}>
+                          <IconTile color={t.color} icon={t.icon} size={28} />
+                          <span className={cn('min-w-0 flex-1 truncate text-[13.5px]', active ? 'font-semibold' : 'font-medium')}>{t.label}</span>
+                          {badge && <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">{badge}</span>}
+                          {active && !badge && <ChevronRight size={14} className="hidden shrink-0 text-muted-foreground/60 lg:block" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+            {q && !visibleTabs.some(matches) && <p className="px-2.5 py-6 text-center text-[12.5px] text-muted-foreground">Nothing matches “{navQuery}”</p>}
+          </nav>
+        </aside>
 
-              {/* Search */}
-              <div className="relative flex-1 min-w-[180px]">
-                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-                <input
-                  type="text" value={reprintSearch} onChange={e => setReprintSearch(e.target.value)}
-                  placeholder="Search by customer, sale ID or amount…"
-                  className="h-8 pl-8 pr-3 w-full rounded-lg border border-border bg-background text-xs focus:outline-none focus:ring-1 focus:ring-primary/40"
-                />
-              </div>
+        {/* ── Content ── (monochrome accents, like the desktop: primary = ink) */}
+        <div className="w-full min-w-0 flex-1" style={{ '--primary': 'var(--foreground)', '--primary-foreground': 'var(--background)', '--ring': 'var(--foreground)' }}>
+          <div className="mb-6 flex flex-wrap items-end gap-4 px-1 pt-1">
+            <IconTile color={meta.color} icon={meta.icon} size={44} />
+            <div className="min-w-0 flex-1">
+              <p className="text-[12.5px] text-muted-foreground">{groupOf(meta.id)}</p>
+              <h1 className="text-[30px] font-semibold leading-tight tracking-[-0.025em]">{meta.label}</h1>
+              <p className="mt-0.5 text-[14px] text-muted-foreground">{meta.desc}</p>
             </div>
-
-            {/* Results */}
-            {reprintSales.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 text-center">
-                <RotateCcw size={28} className="text-muted-foreground/30 mb-2" />
-                <p className="text-sm text-muted-foreground font-medium">No sales found</p>
-                <p className="text-xs text-muted-foreground/70 mt-0.5">Try a different date range or search term</p>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-border/50 overflow-hidden">
-                {/* Header */}
-                <div className="grid grid-cols-[1fr_auto_auto_auto_80px] gap-3 px-3 py-2 bg-muted/40 border-b border-border/40">
-                  {['Invoice', 'Date', 'Customer', 'Total', ''].map((h, i) => (
-                    <span key={i} className={cn('text-[9px] font-black uppercase tracking-widest text-muted-foreground', i >= 2 && 'text-right')}>{h}</span>
-                  ))}
-                </div>
-
-                {/* Rows */}
-                <div className="divide-y divide-border/30 max-h-[480px] overflow-y-auto">
-                  {reprintSales.map(s => {
-                    const cust = s.customer_id ? (collections.customers || new Map()).get(String(s.customer_id)) : null;
-                    const isPending = Number(s.remaining || 0) > 0.5 && !isCancelled(s);
-                    const cancelled = isCancelled(s);
-                    const itemCount = Array.from((collections.sale_items || new Map()).values())
-                      .filter(si => String(si.sale_id) === String(s.id)).length;
-
-                    return (
-                      <div key={s.id} className="grid grid-cols-[1fr_auto_auto_auto_80px] gap-3 px-3 py-2.5 items-center hover:bg-muted/20 transition-colors">
-                        {/* Invoice # + items */}
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[11px] font-black font-mono">#{s.id}</span>
-                            <span className={cn('text-[9px] font-bold px-1.5 py-0.5 rounded-full',
-                              cancelled ? 'bg-muted text-muted-foreground' : isPending ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                            )}>
-                              {cancelled ? 'Cancelled' : isPending ? 'Partial' : 'Paid'}
-                            </span>
-                            {s.payment_method && (
-                              <span className="text-[9px] font-semibold text-muted-foreground/70 capitalize">{s.payment_method}</span>
-                            )}
-                          </div>
-                          {itemCount > 0 && (
-                            <p className="text-[9px] text-muted-foreground mt-0.5">{itemCount} item{itemCount !== 1 ? 's' : ''}</p>
-                          )}
-                        </div>
-
-                        {/* Date */}
-                        <span className="text-[10px] text-muted-foreground whitespace-nowrap tabular-nums">
-                          {new Date(s.date_created).toLocaleDateString('en-PK', { day: 'numeric', month: 'short' })}
-                        </span>
-
-                        {/* Customer */}
-                        <span className="text-[10px] text-right max-w-[100px] truncate">
-                          {cust?.name || <span className="text-muted-foreground/50 italic">Walk-in</span>}
-                        </span>
-
-                        {/* Total */}
-                        <span className="text-[11px] font-black tabular-nums text-right">
-                          PKR {Math.round(Number(s.total)).toLocaleString()}
-                        </span>
-
-                        {/* Print button */}
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => handleReprint(s)}
-                            className="flex items-center gap-1 h-7 px-2.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-[10px] font-bold transition-colors border border-primary/20 shrink-0"
-                          >
-                            <Printer size={11} /> Print
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Footer count */}
-                <div className="px-3 py-2 border-t border-border/40 bg-muted/20">
-                  <p className="text-[10px] text-muted-foreground">
-                    Showing {reprintSales.length} sale{reprintSales.length !== 1 ? 's' : ''} · Click Print to open the {reprintStyle === 'thermal' ? 'thermal receipt (72mm)' : 'formal A4 invoice'} directly in the print dialog
-                  </p>
-                </div>
+            {meta.saves && (
+              <div className="flex shrink-0 items-center gap-2">
+                {dirty && <button type="button" onClick={discard} className="h-10 rounded-full px-4 text-[13px] font-medium text-muted-foreground hover:bg-muted">Discard</button>}
+                <button type="button" onClick={handleSave} disabled={saving}
+                  className="inline-flex h-10 items-center gap-2 rounded-full bg-foreground px-5 text-[13.5px] font-semibold text-background transition-transform active:scale-[0.98] disabled:opacity-60">
+                  {saving ? <><Loader2 size={15} className="animate-spin" />Saving…</> : <><Save size={15} />Save changes</>}
+                </button>
               </div>
             )}
           </div>
-        </SectionCard>
-      )}
 
-        </div>{/* end tab content */}
-      </div>{/* end flex row */}
+          <form onSubmit={handleSave} className="space-y-5">
+
+            {/* ══ GENERAL ══ */}
+            {activeTab === 'general' && (
+              <>
+                <SectionCard title="Company Branding" desc="Logo shown in the app and on printed bills" icon={ImageIcon}>
+                  <div className="flex items-start gap-5">
+                    <div onClick={() => logoInputRef.current?.click()}
+                      className={cn('group relative flex h-20 w-20 shrink-0 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed bg-muted/20 transition-all',
+                        draft.store_logo ? 'border-transparent' : 'border-border/50 hover:border-foreground/30 hover:bg-muted/40')}>
+                      {draft.store_logo ? (
+                        <>
+                          <img src={draft.store_logo} alt="Logo" className="h-full w-full object-contain p-2 transition-opacity group-hover:opacity-30" />
+                          <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100"><UploadIcon size={18} /></div>
+                        </>
+                      ) : <Store size={28} className="text-muted-foreground/30" />}
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <button type="button" onClick={() => logoInputRef.current?.click()} className="inline-flex h-8 w-fit items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted/60">
+                        <Upload size={13} /> Upload Image
+                      </button>
+                      <p className="text-xs text-muted-foreground">Square PNG or JPG, max 1 MB. Prints on every counter's bills too.</p>
+                      {draft.store_logo && <button type="button" onClick={() => update('store_logo', '')} className="w-fit text-left text-[11px] text-destructive hover:underline">Remove logo</button>}
+                    </div>
+                    <input ref={logoInputRef} type="file" accept="image/*" className="hidden" onChange={handleLogoChange} />
+                  </div>
+                </SectionCard>
+
+                <SectionCard title="Business Information" desc="Appears on receipts, statements, and registration" icon={Building2}>
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <Field icon={User} label="Owner Full Name" value={draft.owner_full_name} onChange={(v) => update('owner_full_name', v)} placeholder="e.g. Munib Ahmad" />
+                      <Field icon={Phone} label="Mobile Number (sign-in)" value={user?.mobile || ''} disabled />
+                    </div>
+                    <Field icon={Store} label="Store Name" required value={draft.store_name} onChange={(v) => update('store_name', v)} placeholder="e.g. OsaTech Retail Shop" />
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <Field icon={Phone} label="Contact Phone" value={draft.store_phone} onChange={(v) => update('store_phone', v)} placeholder="+92 300 1234567" />
+                      <Field icon={Mail} label="Email (Optional)" type="email" value={draft.owner_email} onChange={(v) => update('owner_email', v)} placeholder="owner@example.com" />
+                    </div>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label>Street Address</Label>
+                        <div className="relative">
+                          <MapPin size={14} className="absolute left-3 top-3 text-muted-foreground/60" />
+                          <textarea value={draft.store_address} rows={2} onChange={(e) => update('store_address', e.target.value)} placeholder="123 Main Street, Karachi"
+                            className="w-full resize-none rounded-xl border border-input bg-transparent px-3 py-2 pl-9 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" />
+                        </div>
+                      </div>
+                      <div className="relative rounded-lg border border-dashed border-border/60 bg-muted/10 p-3">
+                        <p className="mb-2 text-[10px] font-black uppercase tracking-widest text-muted-foreground/50">Receipt Header Preview</p>
+                        <div className="text-center">
+                          <p className="text-sm font-bold">{draft.store_name || 'Store Name'}</p>
+                          <p className="mt-0.5 text-[10px] text-muted-foreground">{draft.store_address || 'Address'}</p>
+                          <p className="text-[10px] text-muted-foreground">{draft.store_phone || 'Phone'}</p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </SectionCard>
+              </>
+            )}
+
+            {/* ══ PRINTING ══ */}
+            {activeTab === 'receipt' && (
+              <>
+                <SectionCard title="Receipt Footer" desc="Custom message printed at the bottom of every receipt" icon={FileText}>
+                  <div className="relative">
+                    <FileText size={14} className="absolute left-3 top-3 text-muted-foreground/50" />
+                    <textarea value={draft.receipt_footer} rows={2} onChange={(e) => update('receipt_footer', e.target.value)} placeholder="Thank you for visiting!"
+                      className="w-full resize-none rounded-lg border border-input bg-transparent px-3 py-2 pl-9 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" />
+                  </div>
+                </SectionCard>
+
+                <SectionCard title="CEO / Owner Name on Bill" desc="Optionally print the CEO or owner name on invoices" icon={FileText}>
+                  <div className="space-y-3">
+                    <input type="text" value={draft.ceo_name} onChange={(e) => update('ceo_name', e.target.value)} placeholder="e.g. Muhammad Ali" className={inputCls} />
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <p className="text-sm font-medium">Show on bill</p>
+                        <p className="text-xs text-muted-foreground">Print CEO name under the authorized signature on formal invoices</p>
+                      </div>
+                      <Toggle on={draft.show_ceo_on_bill} onClick={() => update('show_ceo_on_bill', !draft.show_ceo_on_bill)} label="Show CEO name on bill" />
+                    </div>
+                  </div>
+                </SectionCard>
+
+                <SectionCard title="Printing" desc="Bill layout and paper size — with a live preview and test prints" icon={Printer}>
+                  <div className="space-y-6">
+                    <div>
+                      <p className="text-[13px] font-semibold">Bill layout</p>
+                      <p className="mt-0.5 text-[12px] text-muted-foreground">What a customer's bill looks like when you press Print after a sale — the same on every counter.</p>
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        {[['thermal', 'Thermal receipt', 'Narrow roll for the counter printer', thermalHtml, Receipt], ['formal', 'Formal invoice', 'Full A4 page with customer details and balance', formalHtml, FileText]].map(([v, label, sub, h, Icon]) => (
+                          <button key={v} type="button" onClick={() => update('invoice_style', v)}
+                            className={cn('group overflow-hidden rounded-[20px] border text-left transition-all', billStyle === v ? 'border-foreground ring-1 ring-foreground' : 'border-border/70 hover:border-foreground/40')}>
+                            <div className="h-44 overflow-hidden bg-muted/40 px-6 pt-4">
+                              <div className="mx-auto overflow-hidden rounded-t-md bg-white shadow-sm" style={{ maxWidth: v === 'formal' ? 300 : 150 }}>
+                                {h && <BillFrame html={h} style={v} maxHeight={170} />}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-3 border-t border-border/60 px-4 py-3">
+                              <span className={cn('flex h-8 w-8 items-center justify-center rounded-full', billStyle === v ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}><Icon size={15} /></span>
+                              <div className="min-w-0"><p className="text-[13.5px] font-semibold">{label}</p><p className="truncate text-[12px] text-muted-foreground">{sub}</p></div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-border/50 pt-5">
+                      <p className="text-[13px] font-semibold">Paper size</p>
+                      <p className="mt-0.5 text-[12px] text-muted-foreground">{billStyle === 'formal' ? 'The formal invoice always prints on A4. This size is used by receipts and other prints.' : 'Size of the paper in your receipt printer.'}</p>
+                      <div className="mt-3 inline-flex max-w-full flex-wrap rounded-full bg-muted p-1">
+                        {PAPER.map((p) => (
+                          <button key={p.value} type="button" onClick={() => update('receipt_size', p.value)}
+                            className={cn('rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-colors', (draft.receipt_size || 'thermal') === p.value ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
+                            {p.label} <span className="text-muted-foreground">· {p.sub}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-border/50 pt-5">
+                      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_260px]">
+                        <div className="rounded-[22px] bg-muted/40 p-5">
+                          <div className={cn('mx-auto overflow-hidden rounded-md bg-white shadow-[0_18px_40px_-18px_rgba(0,0,0,0.35)] ring-1 ring-black/[0.04]', billStyle === 'formal' ? 'max-w-[620px]' : 'max-w-[300px]')}>
+                            {sampleHtml && <BillFrame key={billStyle} html={sampleHtml} style={billStyle} maxHeight={billStyle === 'formal' ? 900 : 760} />}
+                          </div>
+                          <p className="mt-3 text-center text-[11.5px] text-muted-foreground">Live preview — exactly what prints, with sample items</p>
+                        </div>
+                        <div className="space-y-2">
+                          <p className="text-[13px] font-semibold">Try it on paper</p>
+                          <p className="text-[12px] leading-relaxed text-muted-foreground">Opens the browser's print window — pick your printer there, or <span className="font-medium text-foreground">Save as PDF</span>.</p>
+                          <button type="button" onClick={() => printHtml(sampleHtml)} className="flex w-full items-center gap-2 rounded-full bg-foreground px-4 py-2.5 text-[13px] font-medium text-background">
+                            <Printer size={15} /> Print sample bill
+                          </button>
+                          <button type="button" onClick={() => printHtml(checkHtml)} className="flex w-full items-center gap-2 rounded-full border border-border px-4 py-2.5 text-[13px] font-medium hover:bg-muted">
+                            <Ruler size={15} /> Printer check
+                          </button>
+                          <p className="px-1 text-[11.5px] leading-relaxed text-muted-foreground">Prints edge marks, bold text and Urdu — shows if the bill is cut off or too faint.</p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 border-t border-border/50 pt-5">
+                      <Label>Invoice Notes / Terms</Label>
+                      <p className="text-[11px] text-muted-foreground">Printed on every invoice (return policy, warranty, etc.)</p>
+                      <textarea value={draft.invoice_notes || ''} rows={3} onChange={(e) => update('invoice_notes', e.target.value)}
+                        placeholder={'• Warranty is 3 days only\n• No returns on software\n• Goods once sold cannot be returned'}
+                        className="w-full resize-none rounded-lg border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" />
+                    </div>
+                  </div>
+                </SectionCard>
+              </>
+            )}
+
+            {/* ══ STAFF ══ */}
+            {activeTab === 'users' && (
+              <>
+                <SectionCard title="Working now" desc="Every sale and change made here is recorded under this name" icon={UserRound}>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-11 w-11 items-center justify-center rounded-full bg-foreground text-[15px] font-semibold text-background">
+                        {String(current?.full_name || staff.owner?.name || user?.owner_name || 'O').charAt(0).toUpperCase()}
+                      </span>
+                      <div>
+                        <p className="text-[15px] font-semibold">{current?.full_name || current?.username || staff.owner?.name || user?.owner_name || 'Owner'}</p>
+                        <p className="text-[12.5px] capitalize text-muted-foreground">{current?.role || 'owner'}</p>
+                      </div>
+                    </div>
+                    {staff.users.length > 0 && (
+                      <button type="button" onClick={() => setCurrentStaff(null)} className={ghostBtn}><Users size={15} /> Switch person</button>
+                    )}
+                  </div>
+                </SectionCard>
+                <SectionCard title="People who can sign in" desc="Cashiers and managers each get their own password" icon={Users}>
+                  <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/50">
+                    {[{ id: 'owner', full_name: staff.owner?.name || user?.owner_name || 'Owner', username: 'owner', role: 'owner' }, ...staff.users].map((u) => (
+                      <div key={u.id} className="flex items-center gap-3 px-4 py-3">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-muted text-[13px] font-semibold">{String(u.full_name || u.username || '?').charAt(0).toUpperCase()}</span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[14px] font-medium">{u.full_name || u.username}</p>
+                          <p className="truncate text-[12px] text-muted-foreground">{u.role === 'owner' ? 'Signs in with the shop password' : `@${u.username}`}</p>
+                        </div>
+                        <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11.5px] font-medium capitalize text-muted-foreground">{u.role}</span>
+                        {current && String(current.id) === String(u.id === 'owner' ? 0 : u.id) && <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11.5px] font-medium text-emerald-700 dark:text-emerald-400">Working now</span>}
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-[12px] text-muted-foreground">
+                    {staff.users.length
+                      ? 'Add people, change passwords or turn someone off on the shop computer (Settings → Staff & users). Changes reach the web POS after the next sync.'
+                      : 'No staff accounts yet — only the owner signs in. Add cashiers on the shop computer (Settings → Staff & users); then everyone picks their name and enters their password here.'}
+                  </p>
+                </SectionCard>
+              </>
+            )}
+
+            {/* ══ SECURITY ══ */}
+            {activeTab === 'security' && (
+              <SectionCard title="Security & Access" desc="Sales screen PIN and inventory alert thresholds" icon={ShieldCheck}>
+                <div className="space-y-6">
+                  <div className="max-w-sm space-y-1.5">
+                    <Label>Sales Screen PIN</Label>
+                    <div className="relative">
+                      <Lock size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/50" />
+                      <input type={showPin ? 'text' : 'password'} value={posPin} onChange={(e) => setPosPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="Leave blank for no PIN" className={cn(inputCls, 'pl-8 pr-10 font-mono')} />
+                      <button type="button" onClick={() => setShowPin((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground">
+                        {showPin ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">4 to 6 digits, asked before the Sales screen opens. Kept on this computer only.</p>
+                  </div>
+                  <div className="max-w-sm space-y-1.5 border-t border-border/50 pt-5">
+                    <Label>Low Stock Alert Threshold</Label>
+                    <input type="number" min="0" value={draft.low_stock_threshold} onChange={(e) => update('low_stock_threshold', parseInt(e.target.value, 10) || 0)} placeholder="e.g. 10" className={inputCls} />
+                    <p className="text-[10px] text-muted-foreground">Items at or below this quantity show as low stock — on every counter too.</p>
+                  </div>
+                </div>
+              </SectionCard>
+            )}
+
+            {/* ══ MODULES ══ */}
+            {activeTab === 'modules' && <ModulesPanel modules={modules} onToggle={(k, v) => { setModule(k, v); showToast(v ? 'Turned on — every counter gets it' : 'Turned off'); }} />}
+
+            {/* ══ SALES SCREEN ══ */}
+            {activeTab === 'sales' && (
+              <SectionCard title="Product display" desc="How products appear on the Sales screen" icon={ShoppingCart}>
+                <div className="grid max-w-2xl gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Product display">
+                  {[
+                    { key: 'list', icon: ListIcon, title: 'List', desc: 'One product per row with stock and price columns. Fast to scan through long product lists.' },
+                    { key: 'cards', icon: LayoutGrid, title: 'Cards', desc: 'Product cards in a grid. Easy to tap on a touch screen.' },
+                  ].map((o) => (
+                    <button key={o.key} type="button" role="radio" aria-checked={posView === o.key}
+                      onClick={() => { setPosView(o.key); showToast(o.key === 'cards' ? 'Sales screen will show product cards' : 'Sales screen will show a list'); }}
+                      className={cn('relative rounded-[20px] border p-4 text-left transition-all', posView === o.key ? 'border-foreground ring-1 ring-foreground' : 'border-border/70 hover:border-foreground/40')}>
+                      {posView === o.key && <span className="absolute right-3 top-3 inline-flex h-5 w-5 items-center justify-center rounded-full bg-foreground text-background"><Check size={12} /></span>}
+                      <span className={cn('flex h-9 w-9 items-center justify-center rounded-full', posView === o.key ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}><o.icon size={16} /></span>
+                      <p className="mt-2.5 text-[14px] font-semibold">{o.title}</p>
+                      <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">{o.desc}</p>
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-3 text-[12px] text-muted-foreground">Kept on this computer. Takes effect on the Sales screen straight away.</p>
+              </SectionCard>
+            )}
+
+            {/* ══ WHATSAPP ══ */}
+            {activeTab === 'notifications' && (
+              <SectionCard title="WhatsApp Message" desc="The message sent when you tap the WhatsApp button on a sale or purchase" icon={MessageSquare}>
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {['{customer}', '{store}', '{total}', '{balance}', '{sale_id}', '{date}'].map((v) => (
+                      <button key={v} type="button" onClick={() => setWaTemplate((t) => t + v)}
+                        className="h-7 rounded-full border border-border/60 bg-muted px-2.5 font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground">{v}</button>
+                    ))}
+                    <span className="text-[11px] text-muted-foreground">Tap to add</span>
+                  </div>
+                  <textarea rows={7} value={waTemplate} onChange={(e) => setWaTemplate(e.target.value)}
+                    className="w-full resize-none rounded-xl border border-input bg-transparent p-3 font-mono text-sm focus:outline-none focus:ring-1 focus:ring-ring" />
+                  <div className="rounded-[20px] bg-muted/40 p-4">
+                    <p className="mb-2 text-[12px] font-semibold text-muted-foreground">Preview</p>
+                    <p className="whitespace-pre-line text-sm leading-relaxed">
+                      {waTemplate.replace('{customer}', 'Ahmed Ali').replace('{store}', draft.store_name || 'My Store').replace('{total}', '5,500')
+                        .replace('{balance}', '2,000').replace('{sale_id}', '9012').replace('{date}', new Date().toLocaleDateString('en-PK'))}
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => setWaTemplate(DEFAULT_WA_TEMPLATE)} className={cn(ghostBtn, 'self-start')}>Reset to default</button>
+                </div>
+              </SectionCard>
+            )}
+
+            {/* ══ FBR ══ */}
+            {activeTab === 'fbr' && (
+              <SectionCard title="FBR Digital Invoicing" desc="Pakistan Federal Board of Revenue — IRIS portal" icon={Receipt}>
+                <div className="flex flex-col gap-5">
+                  <div className="flex items-center justify-between gap-4 rounded-2xl border border-border/50 bg-muted/20 p-4">
+                    <div>
+                      <p className="text-sm font-semibold">Send sales to FBR</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">Gives each bill an FBR invoice number from the IRIS portal</p>
+                    </div>
+                    <Toggle on={fbr.fbr_enabled} onClick={() => updateFbr('fbr_enabled', !fbr.fbr_enabled)} label="Send sales to FBR" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Environment</Label>
+                    <div className="flex">
+                      <div className="inline-flex rounded-full bg-muted p-1">
+                        {[['sandbox', 'Sandbox (testing)'], ['production', 'Production (real)']].map(([env, l]) => (
+                          <button key={env} type="button" onClick={() => updateFbr('fbr_environment', env)}
+                            className={cn('rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-colors', fbr.fbr_environment === env ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Field label="FBR API Token" type="password" value={fbr.fbr_token} onChange={(v) => updateFbr('fbr_token', v)} placeholder="Your IRIS API token" />
+                    <Field label="NTN / CNIC" value={fbr.fbr_seller_ntncnic} onChange={(v) => updateFbr('fbr_seller_ntncnic', v)} placeholder="0000000-0" />
+                    <Field label="STRN (Sales Tax No.)" value={fbr.fbr_seller_strn} onChange={(v) => updateFbr('fbr_seller_strn', v)} placeholder="00-00-0000-000-00" />
+                    <Field label="Business Name (as on FBR)" value={fbr.fbr_seller_business} onChange={(v) => updateFbr('fbr_seller_business', v)} placeholder="As registered with FBR" />
+                    <Field label="Province" value={fbr.fbr_seller_province} onChange={(v) => updateFbr('fbr_seller_province', v)} placeholder="Punjab / Sindh / KPK…" />
+                    <Field label="Business Address (FBR)" value={fbr.fbr_seller_address} onChange={(v) => updateFbr('fbr_seller_address', v)} placeholder="As registered with FBR" />
+                  </div>
+                  <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-300">
+                    Use <b>Sandbox</b> for testing — Production bills are real tax invoices. Kept on this computer.
+                  </p>
+                </div>
+              </SectionCard>
+            )}
+
+            {/* ══ CLOUD ══ */}
+            {activeTab === 'cloud' && (
+              <>
+                <SectionCard title="Your online data" desc="The web POS works on the same data as the shop's computers" icon={Cloud}>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <StatusPill label="Cloud" value={user?.approval_status === 'approved' ? 'Connected' : (user?.approval_status || 'Unknown')} tone={user?.approval_status === 'approved' ? 'success' : 'warning'} />
+                    <StatusPill label="Records on this computer" value={recordCount.toLocaleString('en-PK')} tone="neutral" />
+                    <StatusPill label="Old history" value={historyLoaded ? 'All loaded' : 'Last 60 days'} tone={historyLoaded ? 'success' : 'neutral'} />
+                  </div>
+                  {!historyLoaded && (
+                    <button type="button" onClick={() => ensureFullHistory?.()} className={cn(ghostBtn, 'mt-4')}><Download size={15} /> Load all history</button>
+                  )}
+                </SectionCard>
+                <SectionCard title="Download a fresh copy" desc="If something looks out of date, clear this computer's copy and download everything again" icon={RefreshCw}>
+                  <p className="mb-3 text-[12.5px] text-muted-foreground">Nothing is deleted from the cloud — this only re-downloads it.</p>
+                  <button type="button" onClick={handleClearCache} disabled={clearingCache} className={ghostBtn}>
+                    <RefreshCw size={15} className={clearingCache ? 'animate-spin' : ''} /> {clearingCache ? 'Downloading…' : 'Clear & download again'}
+                  </button>
+                </SectionCard>
+              </>
+            )}
+
+            {/* ══ BACKUP ══ */}
+            {activeTab === 'backup' && (
+              <>
+                <SectionCard title="Export" desc="Download everything — sales, purchases, products, customers, vendors, payments and more" icon={Download}>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={exportXlsx} className={ghostBtn}><FileSpreadsheet size={15} /> Excel (.xlsx)</button>
+                    <button type="button" onClick={exportJson} className={ghostBtn}><FileJson size={15} /> JSON</button>
+                  </div>
+                </SectionCard>
+                <SectionCard title="Import" desc="Add products, customers and vendors from a JSON or Excel file — they reach the shop's computers too" icon={Upload}>
+                  <label className={cn(ghostBtn, 'cursor-pointer', importing && 'pointer-events-none opacity-50')}>
+                    {importing ? <Loader2 size={15} className="animate-spin" /> : <Database size={15} />} {importing ? 'Importing…' : 'Choose .json / .xlsx file'}
+                    <input type="file" accept=".json,.xlsx,.xls" className="hidden" onChange={(e) => { handleImportFile(e.target.files?.[0]); e.target.value = ''; }} />
+                  </label>
+                  <p className="mt-3 text-[12px] text-muted-foreground">Full backups (sales history and <code className="font-mono">.db</code> files) are restored on the shop computer — Settings → Backup & import there.</p>
+                </SectionCard>
+              </>
+            )}
+
+            {/* ══ REPRINT ══ */}
+            {activeTab === 'reprint' && <ReprintPanel />}
+
+            {/* ══ LICENSE ══ */}
+            {activeTab === 'license' && (
+              <>
+                <SectionCard title="Your plan" desc="The same license as the shop's computers" icon={KeyRound}>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <StatusPill label="Plan" value={planLabel} tone={plan && plan !== 'none' ? 'success' : 'warning'} />
+                    <StatusPill label="Expires" value={plan === 'lifetime' ? 'Never' : user?.license_expiry ? new Date(user.license_expiry).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'} tone={licenseWarn ? 'warning' : 'neutral'} />
+                    <StatusPill label="Days left" value={plan === 'lifetime' ? '∞' : daysLeft != null ? String(Math.max(0, daysLeft)) : '—'} tone={licenseWarn ? 'danger' : 'neutral'} />
+                  </div>
+                  <button type="button" onClick={() => navigate('/subscription')} className={cn(ghostBtn, 'mt-4')}>Plans & renewal <ArrowRight size={15} /></button>
+                </SectionCard>
+                <SectionCard title="Account" desc="Your cloud account" icon={CheckCircle2}>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-2xl border border-border/50 bg-muted/25 px-3.5 py-3">
+                      <p className="text-[11.5px] font-medium text-muted-foreground">Shop ID</p>
+                      <p className="mt-1 break-all font-mono text-[12.5px]">{user?.instance_id || '—'}</p>
+                    </div>
+                    <StatusPill label="Approval" value={user?.approval_status ? user.approval_status.charAt(0).toUpperCase() + user.approval_status.slice(1) : '—'} tone={user?.approval_status === 'approved' ? 'success' : user?.approval_status === 'blocked' ? 'danger' : 'warning'} />
+                  </div>
+                </SectionCard>
+              </>
+            )}
+          </form>
+        </div>
+      </div>
     </div>
+  );
+}
+
+/** Settings → Modules — same as the desktop's panel. Turning a module off only hides it. */
+function ModulesPanel({ modules, onToggle }) {
+  const [q, setQ] = useState('');
+  const [show, setShow] = useState('all');
+  const all = MODULE_GROUPS.flatMap((g) => g.items);
+  const onCount = all.filter((m) => !!modules[m.key]).length;
+  const groups = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return MODULE_GROUPS.map((g) => ({
+      ...g,
+      items: g.items.filter((m) => (show === 'all' || (show === 'on') === !!modules[m.key]) && (!s || `${m.name} ${m.what} ${m.adds.join(' ')}`.toLowerCase().includes(s))),
+    })).filter((g) => g.items.length);
+  }, [q, show, modules]);
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-[24px] border border-border/60 bg-card p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="mr-2 text-[13px] text-muted-foreground"><span className="text-[22px] font-semibold tabular-nums text-foreground">{onCount}</span> of {all.length} on</p>
+          <div className="relative min-w-[200px] flex-1">
+            <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a module" className="h-9 w-full rounded-full border border-border/70 bg-background pl-9 pr-3 text-[13px] outline-none focus:border-foreground/30" />
+          </div>
+          <div className="flex rounded-full bg-muted p-0.5">
+            {[['all', 'All'], ['on', 'On'], ['off', 'Off']].map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setShow(k)} className={cn('h-8 rounded-full px-3.5 text-[12.5px] font-medium', show === k ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+      {groups.length === 0 && <p className="py-10 text-center text-[13px] text-muted-foreground">No module matches.</p>}
+      {groups.map((g) => (
+        <section key={g.title}>
+          <div className="mb-2.5 px-1">
+            <p className="text-[13.5px] font-semibold">{g.title}</p>
+            <p className="text-[12px] text-muted-foreground">{g.sub}</p>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {g.items.map((m) => {
+              const on = !!modules[m.key]; const Icon = m.icon;
+              return (
+                <button key={m.key} type="button" role="switch" aria-checked={on} onClick={() => onToggle(m.key, !on)}
+                  className={cn('group flex items-start gap-3.5 rounded-[20px] border p-4 text-left transition-all',
+                    on ? 'border-foreground/25 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-foreground/10' : 'border-border/60 bg-card/60 hover:border-foreground/25 hover:bg-card')}>
+                  <span className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] transition-colors', on ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}><Icon size={18} /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="text-[14px] font-semibold">{m.name}</span>
+                    <span className="mt-0.5 block text-[12.5px] leading-snug text-muted-foreground">{m.what}</span>
+                    <span className="mt-2 flex flex-wrap gap-1">
+                      {m.adds.map((a) => <span key={a} className={cn('rounded-full px-2 py-0.5 text-[11px]', on ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-muted text-muted-foreground')}>{a}</span>)}
+                    </span>
+                  </span>
+                  <span className={cn('relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors', on ? 'bg-emerald-500' : 'bg-muted-foreground/25')}>
+                    <span className={cn('inline-block h-5 w-5 rounded-full bg-white shadow transition-transform', on ? 'translate-x-[22px]' : 'translate-x-0.5')} />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+      <p className="px-1 text-[12px] text-muted-foreground">Switches take effect straight away on this web POS and on the shop's computers. Turning a module off only hides it — products, bills and records made with it stay safe.</p>
+    </div>
+  );
+}
+
+/** Reprint — the same bill rows (paid, still owed) and the same printed bill as the Invoices page. */
+function ReprintPanel() {
+  const rows = useSaleRows();
+  const [search, setSearch] = useState('');
+  const [period, setPeriod] = useState('today');
+  const shown = useMemo(() => {
+    const now = new Date();
+    const cutoff = period === 'today' ? new Date(now.getFullYear(), now.getMonth(), now.getDate())
+      : period === 'week' ? new Date(now.getTime() - 7 * 86400000)
+      : period === 'month' ? new Date(now.getFullYear(), now.getMonth(), 1) : null;
+    const q = search.trim().toLowerCase();
+    return rows.filter((r) => (!cutoff || new Date(r.date) >= cutoff) && (!q || r.search.includes(q) || String(Math.round(r.total)).includes(q))).slice(0, 100);
+  }, [rows, search, period]);
+  const print = (r) => printInvoice({
+    saleId: r.id, items: r.lines.map((i) => ({ name: i.product_name, qty: num(i.quantity), price: num(i.price), lineTotal: i.view?.amount })),
+    subtotal: r.subtotal, discount: r.discount, total: r.total, paymentMethod: r.method || 'cash', settings: getReceiptSettings(),
+    date: r.date, dateRaw: r.date, customerName: r.customer?.name, customerPhone: r.customer?.phone, customerAddress: r.customer?.address,
+    amountPaid: r.paid, balance: r.remaining,
+  });
+  const look = { paid: ['Paid', 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'], partial: ['Still owed', 'bg-amber-500/10 text-amber-700 dark:text-amber-400'], unpaid: ['Still owed', 'bg-amber-500/10 text-amber-700 dark:text-amber-400'], returned: ['Returned', 'bg-muted text-muted-foreground'], cancelled: ['Cancelled', 'bg-muted text-muted-foreground'] };
+
+  return (
+    <SectionCard title="Reprint a bill" desc="Prints the same bill as the counter, in the layout chosen under Printing & receipts" icon={RotateCcw}>
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-full bg-muted p-0.5">
+            {[['today', 'Today'], ['week', '7 days'], ['month', 'This month'], ['all', 'All']].map(([v, l]) => (
+              <button key={v} type="button" onClick={() => setPeriod(v)}
+                className={cn('h-8 rounded-full px-3.5 text-[12.5px] font-medium', period === v ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
+            ))}
+          </div>
+          <div className="relative min-w-[200px] flex-1">
+            <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Bill number, customer or amount"
+              className="h-9 w-full rounded-full border border-border/70 bg-background pl-9 pr-3 text-[13px] outline-none focus:border-foreground/30" />
+          </div>
+        </div>
+        {shown.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-12 text-center">
+            <RotateCcw size={28} className="mb-2 text-muted-foreground/30" />
+            <p className="text-sm font-medium text-muted-foreground">No bills found</p>
+            <p className="mt-0.5 text-xs text-muted-foreground/70">Try another period or search</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/50">
+            {shown.map((r) => {
+              const [label, tone] = look[r.state] || look.paid;
+              return (
+                <div key={r.key} className="flex items-center gap-3 px-4 py-3 hover:bg-muted/25">
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-2 text-[13.5px] font-semibold">{r.no}<span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', tone)}>{label}</span></p>
+                    <p className="truncate text-[12px] text-muted-foreground">
+                      {new Date(r.date).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' })} · {r.party} · {r.lines.length} item{r.lines.length === 1 ? '' : 's'}
+                    </p>
+                  </div>
+                  <span className="text-[14px] font-semibold tabular-nums">Rs {Math.round(r.total).toLocaleString('en-PK')}</span>
+                  <button type="button" onClick={() => print(r)} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border/70 px-3 text-[12.5px] font-medium hover:bg-muted">
+                    <Printer size={13} /> Print
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </SectionCard>
   );
 }

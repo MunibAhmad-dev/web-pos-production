@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
+import { ExternalLink, RefreshCw, ScanLine, Tag,
   Search, ScanBarcode, Plus, Minus, X, Trash2, ShoppingCart, Sparkles, History, Package,
   UserRound, ChevronDown, Check, Scale, ArrowRight, Keyboard,
 } from 'lucide-react';
@@ -42,6 +42,12 @@ const initials = (s = '') => String(s).replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().
 const plural = (word, n) => (Number(n) === 1 ? word : /(s|x|z|ch|sh)$/i.test(word) ? `${word}es` : `${word}s`);
 
 /** Local "YYYY-MM-DD HH:MM:SS" — the format the desktop app stores and filters on. */
+const CARD_GRADIENTS = [
+  { from: '#7c3aed', to: '#6d28d9' }, { from: '#0d9488', to: '#0891b2' }, { from: '#db2777', to: '#be185d' },
+  { from: '#1d4ed8', to: '#2563eb' }, { from: '#059669', to: '#047857' }, { from: '#b45309', to: '#92400e' },
+];
+const colorForProduct = (p) => CARD_GRADIENTS[Math.abs(Number(p.id) | 0) % CARD_GRADIENTS.length] || CARD_GRADIENTS[0];
+
 function localStamp(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
@@ -252,7 +258,7 @@ function CartLine({ line, onChange, onRemove }) {
   }
 
   return (
-    <li className="group px-4 py-3">
+    <li className={cn('group rounded-2xl border p-3 transition-all', line.isCustom ? 'border-violet-500/25 bg-violet-500/[0.04]' : 'border-border/60 bg-background hover:border-foreground/20')}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-foreground truncate">
@@ -314,6 +320,8 @@ export default function POSPage() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [receiptSale, setReceiptSale] = useState(null);
   const [mobileCart, setMobileCart] = useState(false);
+  const [payMethod, setPayMethod] = useState('cash');
+  const [scanner, setScanner] = useState(() => { try { return localStorage.getItem('osatech_barcode_mode') === 'true'; } catch { return false; } });
 
   const categories = useMemo(() => {
     const counts = new Map();
@@ -388,6 +396,7 @@ export default function POSPage() {
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
       if (e.key === '/' && !typing) { e.preventDefault(); searchRef.current?.focus(); }
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && cart.length) { e.preventDefault(); setCheckoutOpen(true); }
+      if (e.key === 'F12' && cart.length) { e.preventDefault(); setCheckoutOpen(true); } // same key as the desktop
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -510,234 +519,210 @@ export default function POSPage() {
   };
 
   /* ── Order panel (shared by desktop column and mobile sheet) ───────────── */
+  const lineCount = cart.length;
+  const takePayment = () => { if (cart.length) setCheckoutOpen(true); };
   const orderPanel = (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-3">
+      <div className="flex shrink-0 items-center justify-between px-5 pb-3 pt-4">
         <div>
-          <h2 className="text-base font-semibold text-foreground">Current sale</h2>
-          <p className="text-xs text-muted-foreground">{itemCount ? `${itemCount} item${itemCount === 1 ? '' : 's'}` : 'No items yet'}</p>
+          <p className="text-[15px] font-semibold tracking-tight">Current sale</p>
+          <p className="text-[12px] text-muted-foreground">{lineCount ? `${lineCount} line${lineCount !== 1 ? 's' : ''} · ${itemCount} item${itemCount !== 1 ? 's' : ''}` : 'Nothing added yet'}</p>
         </div>
-        {itemCount > 0 && (
-          <button type="button" onClick={resetSale} className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-rose-600 transition-colors">
-            <Trash2 size={13} /> Clear
-          </button>
+        {lineCount > 0 && (
+          <button type="button" onClick={resetSale} className="h-8 rounded-full px-3 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-600">Clear</button>
         )}
       </div>
-      <div className="px-4 pb-3">
-        <CustomerPicker customers={customers} value={customerId} onChange={setCustomerId} onNew={() => setCustomerModalOpen(true)} />
-      </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto border-y border-border/70">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {cart.length === 0 ? (
-          <div className="h-full min-h-[180px] flex flex-col items-center justify-center px-6 text-center">
-            <span className="h-12 w-12 rounded-full bg-muted inline-flex items-center justify-center mb-3"><ShoppingCart size={20} className="text-muted-foreground" /></span>
-            <p className="text-sm font-medium text-foreground">Scan or tap a product</p>
-            <p className="text-xs text-muted-foreground mt-1">Items you add appear here.</p>
+          <div className="flex h-full min-h-[200px] flex-col items-center justify-center py-12 text-center">
+            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-muted"><ShoppingCart size={22} className="text-muted-foreground" /></div>
+            <p className="text-[14px] font-medium">Start the sale</p>
+            <p className="mt-1 max-w-[220px] text-[12.5px] text-muted-foreground">Tap a product or scan its barcode. <kbd className="rounded bg-muted px-1 font-mono text-[10.5px]">F12</kbd> takes payment.</p>
           </div>
         ) : (
-          <ul className="divide-y divide-border/60">
+          <ul className="space-y-2">
             {cart.map((l) => <CartLine key={l.key} line={l} onChange={changeLine} onRemove={removeLine} />)}
           </ul>
         )}
       </div>
 
-      <div className="px-4 pt-3 pb-4 grid gap-3">
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground flex-1">Discount</span>
-          <div className="relative w-28">
-            <input inputMode="decimal" value={discount} placeholder="0"
+      <div className="shrink-0 space-y-3 border-t border-border/60 px-4 pb-4 pt-3">
+        {cart.length > 0 && (
+          <div className="flex items-center gap-2">
+            <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-muted-foreground"><Tag size={13} /> Discount</span>
+            <div className="ml-auto inline-flex rounded-full bg-muted/70 p-0.5">
+              {[['percent', '%'], ['fixed', 'Rs']].map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setDiscountType(k)}
+                  className={cn('h-7 rounded-full px-2.5 text-[11.5px] font-semibold transition-colors', discountType === k ? 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.1)]' : 'text-muted-foreground')}>{label}</button>
+              ))}
+            </div>
+            <input inputMode="decimal" value={discount} placeholder="0" aria-label="Discount"
               onChange={(e) => setDiscount(e.target.value.replace(/[^0-9.]/g, ''))}
-              className="w-full h-9 rounded-lg border border-border bg-background px-2.5 text-right text-sm tabular-nums outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary"
-              aria-label="Discount" />
+              className="h-8 w-[90px] rounded-full border border-border bg-background px-3 text-right text-[13px] tabular-nums outline-none focus:border-foreground/30" />
           </div>
-          <div className="inline-flex rounded-lg border border-border p-0.5 bg-muted/50">
-            {[['fixed', 'Rs'], ['percent', '%']].map(([k, label]) => (
-              <button key={k} type="button" onClick={() => setDiscountType(k)}
-                className={cn('h-7 w-9 rounded-md text-xs font-semibold transition-colors',
-                  discountType === k ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground')}>{label}</button>
-            ))}
-          </div>
+        )}
+
+        <div className="grid grid-cols-4 gap-1 rounded-full bg-muted/70 p-1" role="radiogroup" aria-label="Payment method">
+          {[['cash', 'Cash'], ['online', 'Online'], ['check', 'Cheque']].map(([m, l]) => (
+            <button key={m} type="button" role="radio" aria-checked={payMethod === m} onClick={() => setPayMethod(m)}
+              className={cn('h-8 rounded-full text-[12px] font-semibold transition-all', payMethod === m ? 'bg-background text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.12)]' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
+          ))}
+          <button type="button" role="radio" aria-checked={payMethod === 'udhaar'} onClick={() => setPayMethod('udhaar')}
+            className={cn('h-8 rounded-full text-[12px] font-semibold transition-all', payMethod === 'udhaar' ? 'bg-rose-600 text-white shadow-[0_1px_3px_rgba(0,0,0,0.15)]' : 'text-rose-600 hover:bg-rose-500/10 dark:text-rose-400')}>Udhaar</button>
         </div>
-        <dl className="grid gap-1 text-sm">
-          <div className="flex justify-between text-muted-foreground"><dt>Subtotal</dt><dd className="tabular-nums">{rs2(subtotal)}</dd></div>
+
+        <div className="space-y-1 px-1">
+          <div className="flex justify-between text-[13px] text-muted-foreground"><span>Subtotal</span><span className="tabular-nums">Rs {Math.round(subtotal).toLocaleString('en-PK')}</span></div>
           {discountAmount > 0 && (
-            <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
-              <dt>Discount{discountType === 'percent' ? ` (${Math.min(100, Number(discount) || 0)}%)` : ''}</dt>
-              <dd className="tabular-nums">− {rs2(discountAmount)}</dd>
+            <div className="flex justify-between text-[13px] text-rose-600 dark:text-rose-400">
+              <span>Discount {discountType === 'percent' && `(${Math.min(100, Number(discount) || 0)}%)`}</span>
+              <span className="font-medium tabular-nums">−Rs {Math.round(discountAmount).toLocaleString('en-PK')}</span>
             </div>
           )}
-          <div className="flex items-baseline justify-between pt-2 mt-1 border-t border-border/70">
-            <dt className="text-sm font-semibold text-foreground">Total</dt>
-            <dd className="text-[28px] leading-none font-bold tabular-nums tracking-tight text-foreground">{rs2(total)}</dd>
+          <div className="flex items-end justify-between pt-1.5">
+            <span className="pb-1 text-[13px] font-medium text-foreground/80">Total</span>
+            <span className="text-[32px] font-semibold leading-none tracking-[-0.03em] tabular-nums"><span className="mr-1 text-[0.45em] font-normal text-muted-foreground">Rs</span>{Math.round(total).toLocaleString('en-PK')}</span>
           </div>
-        </dl>
-        <button type="button" disabled={!cart.length} onClick={() => setCheckoutOpen(true)}
-          className="h-12 rounded-xl bg-primary text-primary-foreground font-semibold inline-flex items-center justify-center gap-2 shadow-lg shadow-primary/20 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed">
-          Charge {rs2(total)} <ArrowRight size={17} />
+        </div>
+
+        <button type="button" onClick={takePayment} disabled={cart.length === 0}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground text-[14.5px] font-semibold text-background transition hover:bg-foreground/90 disabled:cursor-not-allowed disabled:opacity-35">
+          {cart.length === 0 ? 'Add items to take payment' : <>Take payment<kbd className="ml-1 rounded-md bg-background/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium">F12</kbd></>}
         </button>
-        <p className="hidden lg:flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
-          <Keyboard size={12} /> <kbd className="font-sans">/</kbd> search · <kbd className="font-sans">Enter</kbd> add · <kbd className="font-sans">Ctrl</kbd>+<kbd className="font-sans">Enter</kbd> charge
-        </p>
       </div>
     </div>
   );
 
   return (
-    <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px] lg:gap-6 lg:h-[calc(100dvh-8.5rem)] pb-24 lg:pb-0">
-      {/* ── Products ─────────────────────────────────────────────────────── */}
-      <section className="flex min-h-0 min-w-0 flex-col gap-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
-            <ScanBarcode size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-            <input
-              ref={searchRef} autoFocus value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={onSearchKey}
-              placeholder="Scan a barcode or search products…"
-              className="w-full h-12 rounded-xl border border-border bg-card pl-11 pr-10 text-[15px] outline-none shadow-sm focus:ring-[3px] focus:ring-primary/20 focus:border-primary"
-              aria-label="Search products"
-            />
-            {search && (
-              <button type="button" onClick={() => { setSearch(''); searchRef.current?.focus(); }} aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 h-7 w-7 rounded-md inline-flex items-center justify-center text-muted-foreground hover:bg-muted"><X size={15} /></button>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => setCustomOpen(true)}
-              className="h-12 px-4 rounded-xl border border-border bg-card text-sm font-medium text-foreground inline-flex items-center gap-2 hover:bg-muted transition-colors">
-              <Sparkles size={16} className="text-violet-500" /> Custom item
+    <div className="flex flex-col pb-24 lg:h-[calc(100dvh-8.5rem)] lg:pb-0">
+      {/* Header — same as the desktop sale screen */}
+      <div className="flex shrink-0 flex-wrap items-end justify-between gap-3 pb-5">
+        <div>
+          <p className="text-[12.5px] text-muted-foreground">{new Date().toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+          <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.025em]">New sale</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => window.open('/sales', '_blank', 'noopener')} title="Open another sale window (serve two customers at once)"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-border/70 bg-card text-muted-foreground transition-colors hover:text-foreground"><ExternalLink size={15} /></button>
+          <label title={scanner ? 'Barcode mode on — Enter adds the scanned product' : 'Turn on to add products straight from the scanner'}
+            className={cn('inline-flex h-10 cursor-pointer select-none items-center gap-2.5 rounded-full border px-4 text-[13px] font-medium transition-all',
+              scanner ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'border-border/70 bg-card text-muted-foreground hover:text-foreground')}>
+            <ScanLine size={15} /> Scanner
+            <button type="button" role="switch" aria-checked={scanner}
+              onClick={() => { const v = !scanner; setScanner(v); try { localStorage.setItem('osatech_barcode_mode', String(v)); } catch { /* ignore */ } if (v) setTimeout(() => searchRef.current?.focus(), 50); }}
+              className={cn('relative inline-flex h-5 w-9 items-center rounded-full transition-colors', scanner ? 'bg-emerald-500' : 'bg-muted-foreground/30')}>
+              <span className={cn('inline-block h-4 w-4 rounded-full bg-white shadow transition-transform', scanner ? 'translate-x-[18px]' : 'translate-x-0.5')} />
             </button>
-            <Link to="/transactions" className="h-12 w-12 rounded-xl border border-border bg-card inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors" title="Transactions" aria-label="Transactions">
-              <History size={17} />
-            </Link>
-          </div>
+          </label>
+          <button type="button" onClick={() => setCustomOpen(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-full border border-dashed border-border bg-card px-4 text-[13px] font-medium text-foreground/80 transition-colors hover:border-foreground/40 hover:text-foreground">
+            <Sparkles size={15} /> Custom item
+          </button>
         </div>
+      </div>
 
-        <div className="flex items-center gap-3">
-        <div className="flex flex-1 min-w-0 gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-          {['all', ...categories].map((c) => (
-            <button key={c} type="button" onClick={() => setCategory(c)}
-              className={cn('h-8 shrink-0 rounded-full px-3.5 text-[13px] font-medium transition-colors border',
-                category === c ? 'bg-foreground text-background border-foreground' : 'bg-card text-muted-foreground border-border hover:text-foreground')}>
-              {c === 'all' ? `All products` : c}
-            </button>
-          ))}
-        </div>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden -mx-2 px-2 pt-2 pb-2">
-          {filtered.length === 0 ? (
-            <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center">
-              <Package size={22} className="text-muted-foreground mb-2" />
-              <p className="text-sm font-medium text-foreground">No products found</p>
-              <p className="text-xs text-muted-foreground mt-1">Try another name or barcode, or add a custom item.</p>
+      <div className="flex min-h-0 flex-1 gap-4">
+        {/* Left: product catalog */}
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[26px] border border-border/60 bg-card">
+          <div className="shrink-0 px-4 pb-3 pt-4">
+            <div className="relative">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground" size={17} />
+              {search && <button type="button" onClick={() => { setSearch(''); searchRef.current?.focus(); }} aria-label="Clear search" className="absolute right-3 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"><X size={14} /></button>}
+              <input ref={searchRef} autoFocus value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={onSearchKey}
+                placeholder={scanner ? 'Scan barcode — Enter auto-adds to cart…' : 'Search by name, category or barcode…'} aria-label="Search products"
+                className={cn('h-12 w-full rounded-full border border-transparent bg-muted/50 pl-11 pr-11 text-[14px] outline-none focus:border-border focus:bg-background',
+                  scanner && 'border-emerald-500/50 bg-emerald-500/[0.04] ring-1 ring-emerald-500/20')} />
             </div>
-          ) : (
-            <>
-              {(() => {
-                const rows = filtered.slice(0, shown).map((p) => {
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border/50 px-4 pb-3 [scrollbar-width:none]">
+            {['all', ...categories].map((c) => (
+              <button key={c} type="button" onClick={() => setCategory(c)}
+                className={cn('h-8 whitespace-nowrap rounded-full px-3.5 text-[12.5px] font-medium transition-all',
+                  category === c ? 'bg-foreground text-background shadow-sm' : 'bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground')}>
+                {c === 'all' ? 'All' : c}
+              </button>
+            ))}
+          </div>
+          <div className="hidden shrink-0 grid-cols-[1fr_80px_68px_96px_68px] border-b border-border/40 px-5 py-2 text-[11.5px] font-medium text-muted-foreground sm:grid">
+            <span>Product</span><span className="text-center">Category</span><span className="text-center">In stock</span><span className="text-right">Price</span><span />
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {filtered.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center py-16 text-muted-foreground">
+                <Package size={40} className="mb-3 opacity-10" />
+                <p className="text-sm font-medium">No products found</p>
+                <p className="mt-1 text-xs opacity-60">Try adjusting your search or category</p>
+              </div>
+            ) : (
+              <>
+                {filtered.slice(0, shown).map((p) => {
                   const line = inCart.get(String(p.id));
                   const mode = lineMode(p, wholesaleOn);
                   const st = Number(p.stock) || 0;
-                  const cq = Number(p.carton_qty) || 0;
-                  const stockText = mode === 'wholesale'
-                    ? `${Math.trunc(st / cq)} ctn${st % cq ? ` ${st % cq} ${p.box_name || 'box'}` : ''}`
-                    : mode === 'gram' ? `${(st / 1000).toLocaleString('en-PK', { maximumFractionDigits: 2 })} kg` : `${st.toLocaleString('en-PK')} ${mode === 'kg' ? 'kg' : (p.unit || 'pcs')}`;
-                  const state = st <= 0 ? 'out' : (mode === 'wholesale' ? st / cq < 3 : st <= lowAt) ? 'low' : 'ok';
-                  const perText = mode === 'wholesale' ? 'per carton' : mode === 'gram' || mode === 'kg' ? 'per kg' : `per ${p.unit || 'pc'}`;
-                  const inCartText = line ? (line.mode === 'wholesale' ? `${line.cartons} ctn${line.boxes ? ` ${line.boxes}` : ''}` : line.mode === 'gram' ? `${(line.qty / 1000).toLocaleString('en-PK')} kg` : `${line.qty}`) : '';
-                  const stockChip = (
-                    <span className={cn('text-[11px] font-semibold rounded-md px-1.5 py-0.5 tabular-nums whitespace-nowrap',
-                      state === 'out' ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400'
-                        : state === 'low' ? 'bg-amber-500/12 text-amber-800 dark:text-amber-400' : 'bg-muted text-muted-foreground')}>
-                      {state === 'out' && st >= 0 ? 'Out of stock' : stockText}
-                    </span>
-                  );
-                  return { p, line, stockChip, perText, inCartText };
-                });
-
-                if (view === 'cards') return (
-                  <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-                    {rows.map(({ p, line, stockChip, perText, inCartText }) => (
-                      <li key={p.id}>
-                        <button type="button" onClick={() => addProduct(p)}
-                          className={cn('relative w-full h-full text-left rounded-xl border bg-card p-3 transition-all hover:-translate-y-px hover:shadow-md active:translate-y-0',
-                            line ? 'border-primary/60 ring-1 ring-primary/30' : 'border-border/70 hover:border-foreground/15')}>
-                          {line && <span className="absolute -top-1.5 -right-1.5 min-w-6 h-6 px-1.5 rounded-full bg-primary text-primary-foreground text-[11px] font-bold inline-flex items-center justify-center shadow tabular-nums">{inCartText}</span>}
-                          <div className="flex items-start gap-2.5">
-                            <span className={cn('h-9 w-9 rounded-lg inline-flex items-center justify-center text-xs font-bold shrink-0', toneOf(p.name))}>{initials(p.name)}</span>
-                            <p className="text-[13px] font-medium leading-snug text-foreground line-clamp-2 min-h-[2.5em]">{p.name}</p>
+                  const cq = Math.max(1, Number(p.carton_qty) || 1);
+                  const isWs = mode === 'wholesale';
+                  const ctns = isWs ? Math.trunc(st / cq) : st; const bx = isWs ? Math.abs(st) % cq : 0;
+                  const neg = st < 0; const zero = st === 0;
+                  const low = !zero && !neg && (isWs ? ctns < 3 : st < 10);
+                  const label = zero ? 'OUT' : isWs ? (bx === 0 ? `${neg ? '-' : ''}${Math.abs(ctns)}` : Math.abs(ctns) === 0 ? `${neg ? '-' : ''}${bx}b` : `${neg ? '-' : ''}${Math.abs(ctns)}c${bx}b`)
+                    : mode === 'gram' ? (st / 1000).toLocaleString('en-PK', { maximumFractionDigits: 1 }) : String(st % 1 === 0 ? st : st.toFixed(1));
+                  const unit = isWs ? (ctns !== 0 || zero ? 'ctn' : 'box') : mode === 'gram' ? 'kg' : mode === 'kg' ? 'kg' : '';
+                  const col = colorForProduct(p);
+                  const qtyText = line ? (line.mode === 'wholesale' ? `${line.cartons}c${line.boxes ? `${line.boxes}b` : ''}` : line.mode === 'gram' ? `${(line.qty / 1000).toLocaleString('en-PK')}kg` : line.qty) : null;
+                  return (
+                    <div key={p.id} onClick={() => addProduct(p)}
+                      className={cn('group/row grid cursor-pointer grid-cols-[1fr_auto] items-center border-b border-border/30 px-5 py-2.5 transition-colors duration-100 hover:bg-muted/50 sm:grid-cols-[1fr_80px_68px_96px_68px]', line && 'bg-emerald-500/[0.05]')}>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold text-white" style={{ background: `linear-gradient(135deg, ${col.from}, ${col.to})` }}>{String(p.name || '?')[0]?.toUpperCase()}</div>
+                        <div className="min-w-0">
+                          <p className="truncate text-[13.5px] font-semibold leading-tight text-foreground">
+                            {p.name}
+                            {qtyText != null && <span className="ml-1.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">×{qtyText}</span>}
+                          </p>
+                          <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden">
+                            {Number(p.purchase_price) > 0 && <span className="shrink-0 text-[10px] font-semibold text-muted-foreground/30 transition-colors group-hover/row:text-muted-foreground/70">Cost: Rs {Math.round(Number(p.purchase_price)).toLocaleString('en-PK')}</span>}
+                            {p.barcode && <span className="shrink-0 rounded bg-muted/60 px-1 font-mono text-[10px] text-muted-foreground">{p.barcode}</span>}
+                            {p.unit && <span className="shrink-0 text-[10px] font-bold text-foreground/60">{p.unit}</span>}
+                            {isWs && <span className="shrink-0 rounded-full border border-sky-500/20 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400">📦 {p.carton_qty}{Number(p.box_qty) > 0 ? `×${p.box_qty}` : ''}{p.piece_name ? ` ${p.piece_name}` : ' pc'}/ctn</span>}
                           </div>
-                          <div className="mt-2.5 flex flex-wrap items-end justify-between gap-x-2 gap-y-1">
-                            <div>
-                              <p className="text-[15px] font-bold tabular-nums text-foreground leading-tight whitespace-nowrap">{rs(p.price)}</p>
-                              <p className="text-[10px] text-muted-foreground">{perText}</p>
-                            </div>
-                            {stockChip}
-                          </div>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                );
-
-                return (
-                  <div className="rounded-2xl border border-border/70 bg-card overflow-hidden">
-                    <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_120px_120px_88px] items-center gap-3 px-4 py-2 border-b border-border/70 bg-muted/40 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-                      <span>Product</span><span className="text-right">In stock</span><span className="text-right">Price</span><span className="text-right">Add</span>
+                        </div>
+                      </div>
+                      <div className="hidden justify-center sm:flex"><span className="max-w-[70px] truncate rounded-md bg-muted/60 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">{p.category || '—'}</span></div>
+                      <div className="hidden justify-center sm:flex">
+                        <div className={cn('flex h-6 min-w-[40px] items-center justify-center gap-0.5 rounded-full px-2.5 text-[11.5px] font-semibold tabular-nums',
+                          neg ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400' : zero ? 'bg-muted text-muted-foreground' : low ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400' : 'bg-muted/70 text-foreground/75')}>
+                          {label}{unit && <span className="ml-0.5 text-[7px] font-semibold opacity-80">{unit}</span>}
+                        </div>
+                      </div>
+                      <div className="hidden text-right sm:block">
+                        <span className="text-[14px] font-semibold tabular-nums text-foreground"><span className="mr-0.5 text-[10.5px] font-normal text-muted-foreground">Rs</span>{Math.round(Number(p.price) || 0).toLocaleString('en-PK')}</span>
+                        {(mode === 'gram' || mode === 'kg') && <p className="mt-0.5 text-[10px] font-semibold leading-none text-orange-500">per kg</p>}
+                      </div>
+                      <div className="flex items-center justify-end gap-1">
+                        <span className="text-right text-[13px] font-semibold tabular-nums sm:hidden">Rs {Math.round(Number(p.price) || 0).toLocaleString('en-PK')}</span>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); addProduct(p); }} aria-label={`Add ${p.name}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-full border border-border/70 bg-background text-foreground transition-all group-hover/row:border-foreground group-hover/row:bg-foreground group-hover/row:text-background"><Plus size={14} /></button>
+                      </div>
                     </div>
-                    <ul className="divide-y divide-border/60">
-                      {rows.map(({ p, line, stockChip, perText, inCartText }) => (
-                        <li key={p.id}>
-                          <button type="button" onClick={() => addProduct(p)}
-                            className={cn('group w-full grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_120px_120px_88px] items-center gap-3 px-4 py-2.5 text-left transition-colors',
-                              line ? 'bg-primary/[0.05] hover:bg-primary/[0.08]' : 'hover:bg-muted/50')}>
-                            <span className="flex items-center gap-3 min-w-0">
-                              <span className={cn('h-9 w-9 rounded-lg inline-flex items-center justify-center text-[11px] font-bold shrink-0', toneOf(p.name))}>{initials(p.name)}</span>
-                              <span className="min-w-0">
-                                <span className={cn('block text-sm font-medium truncate', line ? 'text-primary' : 'text-foreground')}>{p.name}</span>
-                                <span className="block text-xs text-muted-foreground truncate">
-                                  {[p.barcode, p.category].filter(Boolean).join(' · ') || 'No barcode'}
-                                  <span className="sm:hidden"> · {rs(p.price)} {perText}</span>
-                                </span>
-                              </span>
-                            </span>
-                            <span className="hidden sm:flex justify-end">{stockChip}</span>
-                            <span className="hidden sm:block text-right">
-                              <span className="block text-sm font-semibold tabular-nums text-foreground whitespace-nowrap">{rs(p.price)}</span>
-                              <span className="block text-[11px] text-muted-foreground">{perText}</span>
-                            </span>
-                            <span className="flex justify-end">
-                              {line ? (
-                                <span className="h-8 min-w-8 px-2.5 rounded-lg bg-primary text-primary-foreground text-xs font-bold inline-flex items-center justify-center gap-1 tabular-nums">
-                                  <Check size={13} /> {inCartText}
-                                </span>
-                              ) : (
-                                <span className="h-8 w-8 rounded-lg border border-border text-muted-foreground inline-flex items-center justify-center group-hover:border-primary group-hover:text-primary transition-colors">
-                                  <Plus size={15} />
-                                </span>
-                              )}
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
+                  );
+                })}
+                {filtered.length > shown && (
+                  <div className="flex items-center justify-center border-t border-border/20 py-3">
+                    <button type="button" onClick={() => setShown((n) => n + PAGE)} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-3 text-xs font-semibold hover:bg-muted"><RefreshCw size={12} /> Load more</button>
                   </div>
-                );
-              })()}
-              {filtered.length > shown && (
-                <div className="flex justify-center pt-4">
-                  <button type="button" onClick={() => setShown((n) => n + PAGE)}
-                    className="h-9 px-4 rounded-lg border border-border bg-card text-sm font-medium text-muted-foreground hover:text-foreground">
-                    Show more · {filtered.length - shown} left
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </section>
+                )}
+              </>
+            )}
+          </div>
+          <div className="shrink-0 border-t border-border/40 px-5 py-2.5 text-[12px] text-muted-foreground">
+            Showing <strong className="text-foreground">{Math.min(shown, filtered.length)}</strong>{filtered.length > shown && <span className="text-muted-foreground/60"> — more available</span>}
+          </div>
+        </section>
 
-      {/* ── Order (desktop) ──────────────────────────────────────────────── */}
-      <aside className="hidden lg:block min-h-0 rounded-2xl border border-border/70 bg-card shadow-sm overflow-hidden">{orderPanel}</aside>
+        {/* Right: cart */}
+        <aside className="hidden w-[300px] min-w-[270px] max-w-[390px] shrink-0 flex-col overflow-hidden rounded-[26px] border border-border/60 bg-card lg:flex xl:w-[380px]">{orderPanel}</aside>
+      </div>
 
       {/* ── Order (phones & tablets) ─────────────────────────────────────── */}
       <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 backdrop-blur px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
@@ -770,6 +755,7 @@ export default function POSPage() {
         customers={customers}
         accounts={accounts}
         initialCustomerId={customerId}
+        initialMethod={payMethod}
         onAddCustomer={() => setCustomerModalOpen(true)}
       />
       <ReceiptModal open={Boolean(receiptSale)} onClose={() => setReceiptSale(null)} sale={receiptSale} businessName={user?.store_name} currency="PKR" />
