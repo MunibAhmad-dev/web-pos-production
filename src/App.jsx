@@ -34,16 +34,13 @@ import WarrantyPage from './pages/warranty/WarrantyPage';
 import AccountsPage from './pages/accounts/AccountsPage';
 import ExpensesPage from './pages/finance/ExpensesPage';
 import CashRegisterPage from './pages/finance/CashRegisterPage';
-import DailyClosePage from './pages/finance/DailyClosePage';
-import PaymentLedgerPage from './pages/finance/PaymentLedgerPage';
-import TransactionsPage from './pages/finance/TransactionsPage';
+import TransactionsHub from './pages/finance/TransactionsHub';
 import LoansPage from './pages/finance/LoansPage';
 import ReportsPage from './pages/reports/ReportsPage';
 import BalanceSheetPage from './pages/reports/BalanceSheetPage';
 import FbrInvoicingPage from './pages/reports/FbrInvoicingPage';
 import SettingsPage from './pages/settings/SettingsPage';
 import InvoicesPage from './pages/invoices/InvoicesPage';
-import RegisterHistoryPage from './pages/finance/RegisterHistoryPage';
 import VendorReportsPage from './pages/vendors/VendorReportsPage';
 import RepairsPage from './pages/repairs/RepairsPage';
 import AboutPage from './pages/AboutPage';
@@ -146,15 +143,18 @@ export default function App() {
                   <Route path="/accounts" element={<AccountsPage />} />
                   <Route path="/expenses" element={<ExpensesPage />} />
                   <Route path="/cash-register" element={<CashRegisterPage />} />
-                  <Route path="/daily-close" element={<DailyClosePage />} />
-                  <Route path="/payment-ledger" element={<PaymentLedgerPage />} />
-                  <Route path="/transactions" element={<TransactionsPage />} />
+                  {/* Like the desktop: Daily Close and Register History live inside Cash register,
+                      the Payment Ledger is "Payments in & out" inside Transactions. */}
+                  <Route path="/daily-close" element={<Navigate to="/cash-register" replace />} />
+                  <Route path="/payment-ledger" element={<Navigate to="/transactions?tab=payments" replace />} />
+                  <Route path="/payments" element={<Navigate to="/transactions?tab=payments" replace />} />
+                  <Route path="/transactions" element={<TransactionsHub />} />
                   <Route path="/loans" element={<LoansPage />} />
                   <Route path="/reports" element={<ReportsPage />} />
                   <Route path="/balance-sheet" element={<BalanceSheetPage />} />
                   <Route path="/fbr" element={<FbrInvoicingPage />} />
                   <Route path="/invoices" element={<InvoicesPage />} />
-                  <Route path="/register-history" element={<RegisterHistoryPage />} />
+                  <Route path="/register-history" element={<Navigate to="/cash-register?tab=history" replace />} />
                   <Route path="/vendor-reports" element={<VendorReportsPage />} />
                   <Route path="/repairs" element={<RepairsPage />} />
                   <Route path="/about" element={<AboutPage />} />

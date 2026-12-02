@@ -24,11 +24,32 @@ export function activityFor(changes, lookup, nextId) {
   const who = whoAmI();
   const at = localStamp();
   const rows = [];
-  const add = (action, entity_type, entity_id, ref, summary, amount = null) => rows.push({
+  const add = (action, entity_type, entity_id, ref, summary, amount = null, details = null) => rows.push({
     id: nextId(), at, user_id: who.id, user_name: who.name, role: who.role,
     action, entity_type, entity_id: entity_id != null ? String(entity_id) : null, ref: ref || null,
     summary: `${summary} · web`, amount: amount != null ? Math.round(Number(amount) * 100) / 100 : null,
+    ...(details ? { details: JSON.stringify(details) } : {}),
   });
+  // Bill edits: line-by-line changes, same shape as the desktop's activity_log.details (kind sale_edit).
+  const editDetails = (saleId, before, after) => {
+    const sid = String(saleId); const was = []; const now = [];
+    for (const c of changes) {
+      if (c.entityType !== 'sale_item') continue;
+      const owner = String((c.before && c.before.sale_id) ?? (c.payload && c.payload.sale_id) ?? '');
+      if (owner !== sid) continue;
+      if (c.operation === 'delete') { if (c.before) was.push(c.before); }
+      else if (c.operation === 'update') { if (c.before) was.push(c.before); now.push({ ...(c.before || {}), ...c.payload }); }
+      else if (c.operation === 'create') now.push(c.payload);
+    }
+    const key = (l) => `${l.product_id ?? ''}|${String(l.product_name || '').trim().toLowerCase()}|${Number(l.price) || 0}`;
+    const m = new Map();
+    for (const l of was) { const e = m.get(key(l)) || { name: l.product_name || 'Item', price: Number(l.price) || 0, from: 0, to: 0 }; e.from += Number(l.quantity) || 0; m.set(key(l), e); }
+    for (const l of now) { const e = m.get(key(l)) || { name: l.product_name || 'Item', price: Number(l.price) || 0, from: 0, to: 0 }; e.to += Number(l.quantity) || 0; m.set(key(l), e); }
+    const list = [...m.values()].filter((e) => Math.abs(e.to - e.from) > 0.0005).map((e) => ({ ...e, amount: Math.round((e.to - e.from) * e.price * 100) / 100 }));
+    return { kind: 'sale_edit', total_before: Number(before?.total) || 0, total_after: Number(after?.total) || 0,
+      discount_before: Number(before?.discount) || 0, discount_after: Number(after?.discount) || 0, paid: 0, credit_created: 0,
+      lines_before: was.length, lines_after: now.length, changes: list };
+  };
   const custName = (id) => (id != null ? lookup('customer', id)?.name : null);
   const vendName = (id) => (id != null ? lookup('vendor', id)?.name : null);
 
@@ -41,6 +62,11 @@ export function activityFor(changes, lookup, nextId) {
     } else if (t === 'sale' && op === 'update' && isCancelledStatus(p.status) && !isCancelledStatus(before?.status)) {
       const ref = formatInvoiceId(p.id, p.date_created);
       add('sale.cancel', 'sale', p.id, ref, `Cancelled ${ref} — ${money(p.total)}`, p.total);
+    } else if (t === 'sale' && op === 'update' && before && !isCancelledStatus(p.status) && p.edited_at && p.edited_at !== before.edited_at) {
+      const ref = formatInvoiceId(p.id, p.date_created);
+      const d = editDetails(p.id, before, p);
+      const what = d.changes.slice(0, 3).map((l) => (l.to === 0 ? `${l.name} ×${l.from} removed` : l.from === 0 ? `${l.name} ×${l.to} added` : `${l.name} ${l.from}→${l.to}`)).join(', ');
+      add('sale.edit', 'sale', p.id, ref, `Edited bill ${ref} · ${money(before.total)} → ${money(p.total)}${what ? ` · ${what}` : ''}`, p.total, d);
     } else if (t === 'sale_return' && op === 'create') {
       const sale = lookup('sale', p.sale_id);
       const ref = formatInvoiceId(p.sale_id, sale?.date_created);

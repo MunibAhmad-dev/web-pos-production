@@ -436,9 +436,8 @@ export function printHtml(html, { autoPrint = true } = {}) {
   if (autoPrint) {
     iframe.onload = () => {
       setTimeout(() => {
-        iframe.contentWindow.focus();
-        iframe.contentWindow.print();
-        setTimeout(() => document.body.removeChild(iframe), 60_000);
+        try { iframe.contentWindow?.focus(); iframe.contentWindow?.print(); } catch { /* frame already gone */ }
+        setTimeout(() => iframe.remove(), 60_000);
       }, 150);
     };
     // Some browsers fire load before onload is attached

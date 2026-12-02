@@ -11,6 +11,7 @@ import { cn }     from '@/lib/utils';
 import { useDataStore }   from '../../store/dataStore';
 import { useToast }       from '../../context/ToastContext';
 import { getReceiptSettings } from '../../utils/receipt';
+import { applyKhataCredit, vendorLooseCredit } from '@/lib/ledger';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -645,7 +646,12 @@ function BillCard({ bill, vendor, purchases, onDeleteBill, deletingBill }) {
                 className="overflow-hidden">
                 <div className="mt-3 pt-3 border-t border-border/50">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-2">Payment History</p>
-                  {payments.length === 0 ? (
+                  {bill.credit_applied > 0.5 && (
+                    <p className="mb-2 rounded-lg bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                      <span className="font-semibold text-foreground tabular-nums">{PKR(bill.credit_applied)}</span> counted from payments made to this vendor without picking a bill (oldest custom bills first).
+                    </p>
+                  )}
+                  {payments.length === 0 && !(bill.credit_applied > 0.5) ? (
                     <p className="text-xs text-muted-foreground text-center py-3">No payments recorded yet for this bill.</p>
                   ) : (
                     <div className="space-y-1">
@@ -769,7 +775,7 @@ export default function CustomBillsPanel({ vendor, onClose }) {
 
   // Enriched bills
   const bills = useMemo(() => {
-    return rawBills
+    const rows = rawBills
       .filter(b => String(b.vendor_id) === String(vendor.id))
       .sort((a, b) => new Date(b.date_created) - new Date(a.date_created))
       .map(bill => {
@@ -780,7 +786,10 @@ export default function CustomBillsPanel({ vendor, onClose }) {
         const balance_due = Math.max(0, Number(bill.total_amount || 0) - amount_paid);
         return { ...bill, amount_paid, balance_due, payments: bPays };
       });
-  }, [rawBills, rawBillPayments, vendor.id]);
+    // Money paid to the vendor beyond the purchases shows against the oldest custom bills, like the desktop.
+    const credit = vendorLooseCredit(vendor.id, { purchases: allPurchases, vendorPayments: list('vendor_payment'), purchaseReturns: list('purchase_return') });
+    return applyKhataCredit(rows, credit);
+  }, [rawBills, rawBillPayments, vendor.id, allPurchases, list]);
 
   const activeBills  = useMemo(() => bills.filter(ACTIVE), [bills]);
   const settledBills = useMemo(() => bills.filter(SETTLED), [bills]);

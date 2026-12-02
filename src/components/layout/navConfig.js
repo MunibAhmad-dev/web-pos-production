@@ -73,12 +73,11 @@ export const navGroups = [
     label: 'Finance',
     items: [
       { to: '/accounts', label: 'Accounts & Cash', icon: Banknote },
-      { to: '/daily-close', label: 'Daily Close', icon: CalendarCheck },
       { to: '/expenses', label: 'Expenses', icon: Receipt },
-      { to: '/transactions', label: 'Transactions', icon: CreditCard },
-      { to: '/payment-ledger', label: 'Payment Ledger', icon: Wallet },
-      { to: '/cash-register', label: 'Cash Register', icon: Landmark },
-      { to: '/register-history', label: 'Register History', icon: History },
+      // Bills + Payments in & out (the old Payment Ledger), like the desktop
+      { to: '/transactions', label: 'Transactions', icon: CreditCard, keywords: 'payment ledger payments in out received paid refunds' },
+      // Today (shift + daily close) and History, like the desktop
+      { to: '/cash-register', label: 'Cash Register', icon: Wallet, keywords: 'daily close register history shift drawer' },
     ],
   },
   {

@@ -8,6 +8,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
+import { applyKhataCredit, customerLooseCredit } from '@/lib/ledger';
 
 const PKR = (n) => 'PKR ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-PK', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
@@ -15,7 +16,7 @@ const ACTIVE  = (b) => b.balance_due > 0.1;
 const SETTLED = (b) => b.balance_due <= 0.1;
 
 export default function CustomerKhataPanel({ customer, onClose }) {
-  const { list, pushEntity, nextId } = useDataStore();
+  const { list, pushEntity, nextId, historyLoaded } = useDataStore();
   const { showToast } = useToast();
 
   const allKhatas   = list('customer_khata');
@@ -23,7 +24,7 @@ export default function CustomerKhataPanel({ customer, onClose }) {
 
   const khatas = useMemo(() => {
     const cid = String(customer.id);
-    return allKhatas
+    const rows = allKhatas
       .filter((k) => String(k.customer_id) === cid)
       .map((k) => {
         const payments = allPayments.filter((p) => String(p.khata_id) === String(k.id));
@@ -32,7 +33,10 @@ export default function CustomerKhataPanel({ customer, onClose }) {
         return { ...k, payments, amount_paid, balance_due };
       })
       .sort((a, b) => new Date(b.date_created || 0) - new Date(a.date_created || 0));
-  }, [allKhatas, allPayments, customer.id]);
+    // Money paid beyond the bills shows against the oldest custom bills, like the desktop (full history only).
+    const credit = historyLoaded ? customerLooseCredit(customer.id, { sales: list('sale'), payments: list('customer_payment'), returns: list('sale_return') }) : 0;
+    return applyKhataCredit(rows, credit);
+  }, [allKhatas, allPayments, customer.id, historyLoaded, list]);
 
   const totalDue  = khatas.reduce((s, k) => s + k.balance_due, 0);
   const totalPaid = khatas.reduce((s, k) => s + k.amount_paid, 0);
@@ -241,11 +245,16 @@ export default function CustomerKhataPanel({ customer, onClose }) {
 
               {/* Payment history */}
               <AnimatePresence>
-                {expanded.has(k.id) && k.payments.length > 0 && (
+                {expanded.has(k.id) && (k.payments.length > 0 || k.credit_applied > 0.5) && (
                   <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
                     className="overflow-hidden bg-muted/20 border-t border-border/30">
                     <div className="px-4 py-2 space-y-1.5">
                       <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/60 mb-1.5">Payment History</p>
+                      {k.credit_applied > 0.5 && (
+                        <p className="rounded-lg bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                          <span className="font-semibold text-foreground tabular-nums">Rs {Math.round(k.credit_applied).toLocaleString('en-PK')}</span> counted from payments made by this customer without picking a bill (oldest custom bills first).
+                        </p>
+                      )}
                       {k.payments.map((p) => (
                         <div key={p.id} className="flex items-center gap-2 text-xs">
                           <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />

@@ -15,6 +15,7 @@ import { useAuth } from '../../context/AuthContext';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { getReceiptSettings, printInvoice, buildWhatsAppLink, buildAccountStatementHtml, downloadStatementPdf, shareStatementViaWhatsApp } from '../../utils/receipt';
 import { isCancelled, saleStatus as saleStatusLc, buildCancelSaleEvents } from '@/lib/ledger';
+import { localStamp } from '@/lib/customerAccount';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const fmtPKR = (n) => 'PKR ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
@@ -160,15 +161,25 @@ export default function CustomerDetailPage() {
     } catch { showToast('Failed to cancel invoice', 'error'); }
   };
 
+  // Same as the desktop's delete-customer-payment: every part of a split payment goes, the matching
+  // cash/bank entry comes off the account, and the customer owes that amount again.
   const deletePayment = async (payment) => {
-    await pushEntity('customer_payment', 'delete', { id: payment.id });
-    // Reverse the outstanding_balance decrement this payment applied
-    await pushEntity('customer', 'update', {
-      ...customer,
-      outstanding_balance: Number(customer.outstanding_balance || 0) + Number(payment.amount || 0),
-      updated_at: new Date().toISOString(),
-    });
-    showToast('Payment removed');
+    const all = list('customer_payment');
+    const rows = payment.payment_group ? all.filter((x) => x.payment_group === payment.payment_group) : [payment];
+    const total = rows.reduce((t, r) => t + (Number(r.amount) || 0), 0);
+    const owes = Number(customer.outstanding_balance || 0);
+    if (!window.confirm(`Undo ${customer.name}'s payment of Rs ${Math.round(total).toLocaleString('en-PK')}${rows.length > 1 ? `, split across ${rows.length} invoices` : ''}?
+
+${customer.name} will owe Rs ${Math.round(owes + total).toLocaleString('en-PK')} instead of Rs ${Math.round(owes).toLocaleString('en-PK')}, and the money comes off the cash/bank account.`)) return;
+    const events = rows.map((r) => ({ entityType: 'customer_payment', operation: 'delete', payload: { id: r.id } }));
+    const oldNote = `Customer payment received — ${payment.notes || (payment.sale_id ? `INV #${payment.sale_id}` : 'General payment')}`;
+    const txn = list('account_txn').find((x) => x.type === 'in' && (payment.payment_group
+      ? String(x.note || '').includes(`[SPG:${payment.payment_group}]`)
+      : Math.abs(Number(x.amount) - Number(payment.amount)) < 0.01 && (x.note === oldNote || (payment.sale_id && x.note === `Sale payment received — Sale #${payment.sale_id}`))));
+    if (txn) events.push({ entityType: 'account_txn', operation: 'delete', payload: { id: txn.id } });
+    events.push({ entityType: 'customer', operation: 'update', payload: { ...customer, outstanding_balance: Math.round((owes + total) * 100) / 100, updated_at: localStamp() } });
+    await pushBatch(events);
+    showToast('Payment undone');
   };
 
   const handleSaveEdit = async ({ lines, subtotal, discount, total }) => {

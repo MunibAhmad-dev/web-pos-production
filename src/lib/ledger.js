@@ -137,3 +137,62 @@ export function khataBalances(khatas = [], khataPayments = [], partyKey = 'custo
   }
   return bal;
 }
+
+/**
+ * Open custom-bill debt per customer less the credit they have on normal bills (paid ahead) — the desktop's
+ * CUSTOMER_KHATA_NET_SQL. Only pass full=true when the full sales history is loaded; with a partial window
+ * old customers would look paid ahead.
+ */
+export function customerKhataNet({ khatas = [], khataPayments = [], sales = [], payments = [], returns = [], full = false }) {
+  const kb = khataBalances(khatas, khataPayments, 'customer_id');
+  if (!full) return kb;
+  const net = new Map(); const owner = new Map();
+  for (const s of sales) {
+    if (s.customer_id == null || String(s.status || '').toLowerCase() === 'cancelled') continue;
+    const k = String(s.customer_id); owner.set(String(s.id), k);
+    net.set(k, (net.get(k) || 0) + (Number(s.total) || 0) - (Number(s.write_off_amount) || 0));
+  }
+  for (const p of payments) { if (p.customer_id == null) continue; const k = String(p.customer_id); net.set(k, (net.get(k) || 0) - (Number(p.amount) || 0)); }
+  for (const r of returns) { const k = owner.get(String(r.sale_id)); if (k) net.set(k, (net.get(k) || 0) - ((Number(r.total_returned) || 0) - (Number(r.cash_refunded) || 0))); }
+  const out = new Map();
+  for (const [k, v] of kb) out.set(k, Math.max(0, v - Math.max(0, -(net.get(k) || 0))));
+  return out;
+}
+
+/** Money paid to a vendor beyond all their purchases (desktop vendorLooseCredit). Purchases and payments are never windowed. */
+export function vendorLooseCredit(vendorId, { purchases = [], vendorPayments = [], purchaseReturns = [] }) {
+  const vid = String(vendorId);
+  const live = purchases.filter((p) => String(p.vendor_id) === vid && !isCancelled(p));
+  const ids = new Set(live.map((p) => String(p.id)));
+  const bought = live.reduce((t, p) => t + (Number(p.grand_total || p.total) || 0), 0);
+  const paid = vendorPayments.filter((p) => String(p.vendor_id) === vid).reduce((t, p) => t + (Number(p.amount) || 0), 0);
+  const ret = purchaseReturns.filter((r) => ids.has(String(r.purchase_id))).reduce((t, r) => t + (Number(r.total_returned ?? r.total) || 0), 0);
+  return Math.max(0, paid + ret - bought);
+}
+/** Money a customer paid beyond all their bills (desktop customerLooseCredit) — only meaningful with the full history loaded. */
+export function customerLooseCredit(customerId, { sales = [], payments = [], returns = [] }) {
+  const cid = String(customerId); let net = 0; const own = new Set();
+  for (const s of sales) { if (String(s.customer_id) !== cid || isCancelled(s)) continue; own.add(String(s.id)); net += (Number(s.total) || 0) - (Number(s.write_off_amount) || 0); }
+  for (const p of payments) if (String(p.customer_id) === cid) net -= Number(p.amount) || 0;
+  for (const r of returns) if (own.has(String(r.sale_id))) net -= (Number(r.total_returned) || 0) - (Number(r.cash_refunded) || 0);
+  return Math.max(0, -net);
+}
+/** Show loose credit against open custom bills, oldest first (desktop applyCreditToKhataRows). Returns new rows. */
+export function applyKhataCredit(bills = [], credit = 0) {
+  let pool = credit > 0.005 ? credit : 0;
+  const order = [...bills].filter((b) => String(b.status || '').toLowerCase() !== 'closed')
+    .sort((a, b) => String(a.date_created || '').localeCompare(String(b.date_created || '')) || Number(a.id) - Number(b.id));
+  const applied = new Map();
+  for (const b of order) {
+    if (pool <= 0.01) break;
+    const raw = Math.max(0, (Number(b.total_amount) || 0) - (Number(b.amount_paid) || 0));
+    if (raw <= 0.01) continue;
+    const take = Math.min(pool, raw); applied.set(String(b.id), take); pool -= take;
+  }
+  return bills.map((b) => {
+    const a = Math.round((applied.get(String(b.id)) || 0) * 100) / 100;
+    if (!a) return { ...b, credit_applied: 0 };
+    const amount_paid = (Number(b.amount_paid) || 0) + a;
+    return { ...b, credit_applied: a, amount_paid, balance_due: Math.max(0, (Number(b.total_amount) || 0) - amount_paid) };
+  });
+}

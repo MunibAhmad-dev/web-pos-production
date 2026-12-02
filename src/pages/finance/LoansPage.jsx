@@ -10,7 +10,7 @@ import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { computeVendorLedger } from '../../utils/vendorStats';
-import { isCancelled, khataBalances, vendorBalances } from '@/lib/ledger';
+import { isCancelled, khataBalances, customerKhataNet, vendorBalances } from '@/lib/ledger';
 import { formatInvoiceId } from '../../utils/receipt';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -287,7 +287,7 @@ function VendorDetailPanel({ vendor, ledger, onClose, onPaymentRecorded }) {
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function LoansPage() {
-  const { list, refresh } = useDataStore();
+  const { list, refresh, historyLoaded } = useDataStore();
   const [tab, setTab] = useState('receivables');
   const [search, setSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState(null);
@@ -306,7 +306,7 @@ export default function LoansPage() {
   const vendorKhatas = list('vendor_khata');
   const vendorKhataPayments = list('vendor_khata_payment');
   // Open custom bills (khata) count too — the desktop's Loans page adds them on both sides.
-  const custKhata = useMemo(() => khataBalances(customerKhatas, customerKhataPayments, 'customer_id'), [customerKhatas, customerKhataPayments]);
+  const custKhata = useMemo(() => customerKhataNet({ khatas: customerKhatas, khataPayments: customerKhataPayments, sales: allSales, payments: allPayments, returns: allReturns, full: historyLoaded }), [customerKhatas, customerKhataPayments, allSales, allPayments, allReturns, historyLoaded]);
   const vendKhata = useMemo(() => khataBalances(vendorKhatas, vendorKhataPayments, 'vendor_id'), [vendorKhatas, vendorKhataPayments]);
   const vendBal = useMemo(() => vendorBalances({ purchases: allPurchases, vendorPayments, purchaseReturns }), [allPurchases, vendorPayments, purchaseReturns]);
 

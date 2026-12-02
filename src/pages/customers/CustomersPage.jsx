@@ -374,7 +374,7 @@ function CustomerAccount({ customer, onBack, onEdit, onDelete }) {
 
 /* ══ Customers list ═══════════════════════════════════════════════════════ */
 export default function CustomersPage() {
-  const { list, pushEntity, pushBatch } = useDataStore();
+  const { list, pushEntity, pushBatch, historyLoaded } = useDataStore();
   const { showToast } = useToast();
   const [search, setSearch] = useState(''); const [filter, setFilter] = useState('all');
   const [openId, setOpenId] = useState(null);
@@ -403,8 +403,15 @@ export default function CustomersPage() {
     // payment, never below 0 — same number the desktop and the dashboard show) + open custom bills.
     // Recomputing it here from loaded bills was wrong for older customers (only recent bills are loaded)
     // and counted unlinked payments that the desktop doesn't.
-    return customers.map((c) => { const a = get(c.id); const stored = Number(c.outstanding_balance); return { ...c, purchased: a.purchased, paid: a.paid, balance: r2((Number.isFinite(stored) ? stored : Math.max(0, a.net)) + a.khata), last: a.last }; });
-  }, [customers, sales, payments, returns, khatas, khataPayments]);
+    // Like the desktop: money paid ahead on normal bills reduces what the custom bills still owe (only with
+    // the full history loaded — a partial window would make old customers look paid ahead).
+    return customers.map((c) => {
+      const a = get(c.id); const stored = Number(c.outstanding_balance);
+      const credit = historyLoaded ? Math.max(0, -a.net) : 0;
+      const khataNet = Math.max(0, a.khata - credit);
+      return { ...c, purchased: a.purchased, paid: a.paid, balance: r2((Number.isFinite(stored) ? stored : Math.max(0, a.net)) + khataNet), last: a.last };
+    });
+  }, [customers, sales, payments, returns, khatas, khataPayments, historyLoaded]);
 
   const counts = useMemo(() => ({ all: rows.length, owing: rows.filter((r) => r.balance > 0.5).length, credit: rows.filter((r) => r.balance < -0.5).length, settled: rows.filter((r) => Math.abs(r.balance) <= 0.5).length }), [rows]);
   const receivable = useMemo(() => rows.filter((r) => r.balance > 0.5).reduce((s, r) => s + r.balance, 0), [rows]);

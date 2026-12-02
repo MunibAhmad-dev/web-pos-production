@@ -1,382 +1,412 @@
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { createPortal } from 'react-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import {
-  Lock, Unlock, PlusCircle, DollarSign, TrendingUp, TrendingDown,
-  Clock, CheckCircle, AlertTriangle, X, Banknote, ArrowDownLeft, ArrowUpRight,
-  ChevronRight, History,
-} from 'lucide-react';
+import { RefreshCw, Lock, Unlock, ArrowDownLeft, ArrowUpRight, Wallet, Receipt, Loader2, Search, X, Banknote, CreditCard } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { DatePicker } from '@/components/form/date-picker';
 import { cn } from '@/lib/utils';
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
-import { isActiveSale } from '@/lib/ledger';
+import { localStamp, parseDate } from '@/lib/customerAccount';
+import { whoAmI } from '@/lib/activity';
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-const fmtPKR = (n) => 'PKR ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
-const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-PK', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+// Same page as the desktop's Cash register (pages/CashRegister.tsx): one place for the shift — Today
+// (open / close, cash that should be in the drawer, the day's numbers) and History (past shifts).
+// The drawer maths is the desktop's get-register-summary / get-register-history, worked out from the
+// synced records, so both apps show the same expected cash for the same shift.
 
-const fadeUp = {
-  hidden: { opacity: 0, y: 18 },
-  visible: (i = 0) => ({ opacity: 1, y: 0, transition: { duration: 0.4, delay: Math.min(i, 5) * 0.055, ease: [0.23, 1, 0.32, 1] } }),
+const EASE = [0.22, 1, 0.36, 1];
+const n0 = (v) => Number(v) || 0;
+const rs = (n) => Math.round(n0(n)).toLocaleString('en-PK');
+const ts = (s) => { const d = parseDate(s); return d && !isNaN(d.getTime()) ? d.getTime() : NaN; };
+const when = (s) => {
+  const d = parseDate(s);
+  return !d || isNaN(d.getTime()) ? (s ? String(s) : '—') : d.toLocaleString('en-PK', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 };
+const timeOnly = (s) => { const d = parseDate(s); return !d || isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-PK', { hour: 'numeric', minute: '2-digit' }); };
+const ymd = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const isCancelled = (s) => String(s?.status || '').toLowerCase() === 'cancelled';
+const isOpen = (r) => String(r?.status || 'open').toLowerCase() === 'open';
 
-function computeCashMovement(session, sales, expenses, financialTxns) {
-  const start = new Date(session.opened_at);
-  const end = session.closed_at ? new Date(session.closed_at) : new Date();
-  const inWindow = (d) => d && new Date(d) >= start && new Date(d) <= end;
-  let cashIn = 0, cashOut = 0;
-  for (const s of sales) {
-    if ((s.payment_method === 'cash' || s.payment_method === 'Cash') && isActiveSale(s) && inWindow(s.date_created)) cashIn += Number(s.total || 0);
-  }
-  for (const e of expenses) {
-    if (inWindow(e.date_created || e.date_added)) cashOut += Number(e.amount || 0);
-  }
-  for (const t of financialTxns) {
-    if (!inWindow(t.date_created)) continue;
-    if (t.type === 'cash_in') cashIn += Number(t.amount || 0);
-    if (t.type === 'cash_out') cashOut += Number(t.amount || 0);
-  }
-  return { cashIn, cashOut };
+function Money({ v, className }) {
+  return <span className={cn('tabular-nums', className)}>{v < 0 && '−'}<span className="mr-0.5 text-[0.6em] font-normal opacity-50">Rs</span>{rs(Math.abs(v))}</span>;
 }
-
-// ─── Small Modal ──────────────────────────────────────────────────────────────
-function SimpleModal({ isOpen, title, icon: Icon, accentColor, children, onClose, onConfirm, confirmLabel, confirmClass }) {
-  if (!isOpen) return null;
-  return createPortal(
-    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200" onClick={onClose}>
-      <motion.div initial={{ opacity: 0, scale: 0.96, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={{ duration: 0.2 }}
-        className="w-full max-w-sm bg-card rounded-2xl shadow-2xl border border-border/50 overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <div className="relative p-5 border-b" style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1a3a5c 100%)' }}>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className={cn('p-2 rounded-xl border', accentColor.bg)}><Icon size={18} className={accentColor.icon} /></div>
-              <h2 className="text-white text-base font-bold">{title}</h2>
-            </div>
-            <button onClick={onClose} className="text-white/50 hover:text-white/90 p-1 rounded-lg hover:bg-white/10"><X size={16} /></button>
-          </div>
-        </div>
-        <div className="p-5 space-y-4">{children}</div>
-        <div className="flex justify-end gap-3 px-5 pb-5">
-          <button onClick={onClose} className="h-9 px-4 text-sm rounded-lg border border-border bg-background hover:bg-muted transition-colors">Cancel</button>
-          <button onClick={onConfirm} className={cn('h-9 px-4 text-sm rounded-lg text-white font-medium transition-colors', confirmClass || 'bg-primary hover:bg-primary/90')}>{confirmLabel}</button>
-        </div>
-      </motion.div>
-    </div>,
-    document.body
+function Avatar({ name, size = 22 }) {
+  return (
+    <span className="inline-flex shrink-0 items-center justify-center rounded-full bg-foreground/80 font-semibold text-background" style={{ width: size, height: size, fontSize: Math.round(size * 0.45) }}>
+      {String(name || '?').trim().charAt(0).toUpperCase()}
+    </span>
   );
 }
 
-// ─── Main Page ────────────────────────────────────────────────────────────────
-export default function CashRegisterPage() {
-  const navigate = useNavigate();
+/** Desktop get-register-summary for one shift. */
+function useRegisterMath() {
+  const { list } = useDataStore();
+  const sales = list('sale'); const payments = list('customer_payment'); const returns = list('sale_return');
+  const expenses = list('expense'); const accounts = list('account'); const advances = list('employee_advance');
+  return useMemo(() => {
+    const saleById = new Map(sales.map((s) => [String(s.id), s]));
+    const acctType = new Map(accounts.map((a) => [String(a.id), String(a.type || 'cash')]));
+    const paysBySale = new Map();
+    for (const p of payments) { if (p.sale_id == null) continue; const k = String(p.sale_id); if (!paysBySale.has(k)) paysBySale.set(k, []); paysBySale.get(k).push(p); }
+    const summary = (reg) => {
+      const a = ts(reg.opened_at || reg.opening_time); const b = reg.closed_at && !isOpen(reg) ? ts(reg.closed_at) : Date.now();
+      const inWin = (s) => { const t = ts(s); return t >= a && t <= b; };
+      let salesCount = 0, salesTotal = 0, cashSales = 0, cardSales = 0, otherSales = 0;
+      for (const s of sales) {
+        if (isCancelled(s) || !inWin(s.date_created)) continue;
+        const total = n0(s.total); salesCount += 1; salesTotal += total;
+        const method = String(s.payment_method || 'cash').toLowerCase();
+        if (method === 'cash') {
+          if (s.customer_id == null) cashSales += total;
+          else cashSales += Math.min(total, (paysBySale.get(String(s.id)) || []).filter((p) => inWin(p.date_added)).reduce((t, p) => t + n0(p.amount), 0));
+        } else otherSales += total;
+        if (method === 'card') cardSales += total;
+      }
+      let returnsTotal = 0;
+      for (const r of returns) {
+        if (!inWin(r.date_created) || isCancelled(saleById.get(String(r.sale_id)))) continue;
+        if (r.cash_refunded == null) returnsTotal += n0(r.total_returned);
+        else if (r.refund_account_id == null || (acctType.get(String(r.refund_account_id)) || 'cash') === 'cash') returnsTotal += n0(r.cash_refunded);
+      }
+      let expensesTotal = 0;
+      for (const e of expenses) {
+        if (!inWin(e.date_added || e.date_created)) continue;
+        if (e.account_id == null || acctType.get(String(e.account_id)) === 'cash') expensesTotal += n0(e.amount);
+      }
+      let advancesOut = 0, repaymentsIn = 0;
+      for (const x of advances) {
+        if (!inWin(x.date_added || x.date_created)) continue;
+        if (x.type === 'advance') advancesOut += n0(x.amount); else if (x.type === 'repayment') repaymentsIn += n0(x.amount);
+      }
+      const expectedCash = n0(reg.opening_balance) + cashSales - returnsTotal - expensesTotal - advancesOut + repaymentsIn;
+      return { salesCount, salesTotal, cashSales, cardSales, otherSales, returnsTotal, expensesTotal, advancesOut, repaymentsIn, expectedCash };
+    };
+    return { summary };
+  }, [sales, payments, returns, expenses, accounts, advances]);
+}
+
+/* ═══════════════════════════════ Today ═══════════════════════════════ */
+function TodayView() {
   const { list, pushEntity } = useDataStore();
   const { showToast } = useToast();
+  const { summary: summarize } = useRegisterMath();
+  const registers = list('register'); const sales = list('sale'); const expenses = list('expense');
+  const accounts = list('account'); const txns = list('account_txn');
+  const register = useMemo(() => registers.filter(isOpen).sort((a, b) => ts(b.opened_at) - ts(a.opened_at))[0] || null, [registers]);
+  const summary = register ? summarize(register) : null;
+  const [opening, setOpening] = useState('');
+  const [counted, setCounted] = useState('');
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const countedRef = useRef(null);
 
-  const registers = list('register');
-  const sales = list('sale');
-  const expenses = list('expense');
-  const financialTxns = list('financial_transaction');
-
-  const session = useMemo(() => registers.find((r) => r.status === 'open'), [registers]);
-
-  // Live movement for current session
-  const liveMovement = useMemo(() => {
-    if (!session) return { cashIn: 0, cashOut: 0 };
-    return computeCashMovement(session, sales, expenses, financialTxns);
-  }, [session, sales, expenses, financialTxns]);
-
-  const expectedBalance = session
-    ? Number(session.opening_balance || 0) + liveMovement.cashIn - liveMovement.cashOut
+  const t = ymd(new Date());
+  const dayOf = (s) => { const d = parseDate(s); return d && !isNaN(d.getTime()) ? ymd(d) : String(s || '').slice(0, 10); };
+  const todaysSales = sales.filter((s) => !isCancelled(s) && dayOf(s.date_created) === t);
+  const salesToday = todaysSales.reduce((a, s) => a + n0(s.total), 0);
+  const todaysExpenses = expenses.filter((e) => dayOf(e.date_added || e.date_created) === t).sort((a, b) => ts(b.date_added || b.date_created) - ts(a.date_added || a.date_created));
+  const expensesToday = todaysExpenses.reduce((a, e) => a + n0(e.amount), 0);
+  const cashAccount = accounts.find((a) => Number(a.is_default) === 1 || a.type === 'cash');
+  const cashBalance = cashAccount
+    ? n0(cashAccount.opening_balance) + txns.filter((x) => String(x.account_id) === String(cashAccount.id)).reduce((s, x) => s + (x.type === 'in' ? n0(x.amount) : -n0(x.amount)), 0)
     : 0;
+  const expected = summary ? summary.expectedCash : 0;
+  const countedNum = parseFloat(counted);
+  const diff = Number.isFinite(countedNum) ? countedNum - expected : null;
 
-  const history = useMemo(() => {
-    return registers
-      .filter((r) => r.status === 'closed')
-      .map((r) => {
-        const { cashIn, cashOut } = computeCashMovement(r, sales, expenses, financialTxns);
-        const expected = Number(r.opening_balance || 0) + cashIn - cashOut;
-        const diff = Number(r.actual_cash || 0) - expected;
-        return { ...r, cashIn, cashOut, expectedBalance: expected, difference: diff };
-      })
-      .sort((a, b) => new Date(b.closed_at || 0) - new Date(a.closed_at || 0));
-  }, [registers, sales, expenses, financialTxns]);
-
-  const [openModal, setOpenModal] = useState(false);
-  const [openingBalance, setOpeningBalance] = useState('');
-  const [closeModal, setCloseModal] = useState(false);
-  const [closingBalance, setClosingBalance] = useState('');
-  const [movementModal, setMovementModal] = useState(false);
-  const [movementType, setMovementType] = useState('cash_in');
-  const [movementAmount, setMovementAmount] = useState('');
-  const [movementDesc, setMovementDesc] = useState('');
-
-  const handleOpen = async () => {
-    const now = new Date().toISOString();
-    await pushEntity('register', 'create', {
-      opened_at: now, opening_time: now, closed_at: null,
-      opening_balance: Number(openingBalance) || 0,
-      actual_cash: null, status: 'open', opened_by: '', closed_by: '', notes: '',
-    });
-    showToast('Register opened'); setOpenModal(false); setOpeningBalance('');
+  const openShift = async () => {
+    if (register) { showToast('A shift is already open. Close it first.', 'error'); return; }
+    setBusy(true);
+    try {
+      const now = localStamp();
+      await pushEntity('register', 'create', {
+        opening_balance: parseFloat(opening) || 0, opened_by: whoAmI().name, status: 'open', opened_at: now, opening_time: now,
+        closed_at: null, actual_cash: null, closed_by: null, notes: '',
+      });
+      showToast(`Shift opened — starting with Rs ${rs(parseFloat(opening) || 0)} in the drawer`);
+      setOpening('');
+    } catch (e) { showToast(e?.message || 'Could not open the shift', 'error'); }
+    finally { setBusy(false); }
+  };
+  const closeShift = async () => {
+    if (!counted.trim()) { showToast('Enter how much cash is in the drawer', 'error'); countedRef.current?.focus(); return; }
+    setBusy(true);
+    try {
+      await pushEntity('register', 'update', { ...register, status: 'closed', closed_at: localStamp(), actual_cash: countedNum || 0, closed_by: whoAmI().name, notes });
+      showToast(Math.abs(diff) < 0.5 ? 'Shift closed — the drawer matches exactly' : `Shift closed — drawer is ${diff > 0 ? 'over' : 'short'} by Rs ${rs(Math.abs(diff))}`);
+      setCounted(''); setNotes('');
+    } catch (e) { showToast(e?.message || 'Could not close the shift', 'error'); }
+    finally { setBusy(false); }
   };
 
-  const handleClose = async () => {
-    await pushEntity('register', 'update', {
-      ...session, closed_at: new Date().toISOString(),
-      actual_cash: Number(closingBalance) || 0, status: 'closed',
-    });
-    showToast('Register closed'); setCloseModal(false); setClosingBalance('');
-  };
-
-  const handleMovement = async () => {
-    if (!movementAmount || Number(movementAmount) <= 0) { showToast('Enter a valid amount', 'error'); return; }
-    await pushEntity('financial_transaction', 'create', {
-      type: movementType, category: 'cash_movement',
-      amount: Number(movementAmount), description: movementDesc,
-      register_id: session?.id ?? null, date_created: new Date().toISOString(),
-    });
-    showToast('Cash movement recorded'); setMovementModal(false); setMovementAmount(''); setMovementDesc('');
-  };
-
-  // Recent movements for open session
-  const sessionMovements = useMemo(() => {
-    if (!session) return [];
-    const start = new Date(session.opened_at);
-    return financialTxns
-      .filter((t) => t.category === 'cash_movement' && new Date(t.date_created) >= start)
-      .sort((a, b) => new Date(b.date_created) - new Date(a.date_created))
-      .slice(0, 10);
-  }, [session, financialTxns]);
+  const tiles = [
+    { label: 'Sales today', value: salesToday, hint: `${todaysSales.length} bills`, icon: Receipt, grad: 'from-emerald-400 to-emerald-600' },
+    { label: 'Expenses today', value: expensesToday, hint: `${todaysExpenses.length} entr${todaysExpenses.length === 1 ? 'y' : 'ies'}`, icon: ArrowUpRight, grad: 'from-rose-400 to-rose-600' },
+    { label: 'Net for the day', value: salesToday - expensesToday, hint: 'Sales minus expenses', icon: Wallet, grad: 'from-sky-400 to-blue-600' },
+    { label: 'Cash account', value: cashBalance, hint: cashAccount?.name || 'No cash account', icon: Banknote, grad: 'from-amber-300 to-orange-500' },
+  ];
+  const rows = summary ? [
+    { label: 'Opening cash', value: n0(register.opening_balance), sign: 0, icon: Wallet },
+    { label: 'Cash sales', value: summary.cashSales, sign: 1, icon: ArrowDownLeft },
+    { label: 'Refunds paid out', value: summary.returnsTotal, sign: -1, icon: ArrowUpRight },
+    { label: 'Cash expenses', value: summary.expensesTotal, sign: -1, icon: ArrowUpRight },
+    { label: 'Advances to staff', value: summary.advancesOut, sign: -1, icon: ArrowUpRight },
+    { label: 'Advances repaid', value: summary.repaymentsIn, sign: 1, icon: ArrowDownLeft },
+  ].filter((r) => r.sign === 0 || r.value !== 0) : [];
 
   return (
-    <div className="flex flex-col gap-6 max-w-4xl">
+    <div className="flex flex-col gap-6">
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {tiles.map((x, i) => (
+          <motion.div key={x.label} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04, duration: 0.45, ease: EASE }}
+            className="rounded-[22px] border border-border/60 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <span className={cn('relative flex h-9 w-9 items-center justify-center overflow-hidden rounded-[11px] bg-gradient-to-br text-white shadow-[0_8px_18px_-10px_rgba(0,0,0,0.6)]', x.grad)}>
+              <span className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/30 to-transparent" /><x.icon size={16} strokeWidth={2.1} className="relative" />
+            </span>
+            <p className="mt-4 text-[12.5px] font-medium text-foreground/70">{x.label}</p>
+            <p className={cn('mt-1 text-[22px] font-semibold leading-tight tracking-[-0.025em]', x.value < 0 && 'text-rose-600 dark:text-rose-400')}><Money v={x.value} /></p>
+            <p className="mt-1 truncate text-[11.5px] text-muted-foreground">{x.hint}</p>
+          </motion.div>
+        ))}
+      </section>
 
-      {/* ── Header ── */}
-      <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1.5">
-          <span>Home</span><ChevronRight size={12} /><span className="text-foreground font-medium">Cash Register</span>
-        </div>
-        <div className="flex items-center justify-between gap-3">
+      {!register ? (
+        <motion.section initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE }}
+          className="grid items-center gap-8 rounded-[24px] border border-border/60 bg-card p-8 md:grid-cols-[1fr_minmax(0,380px)]">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Cash Register</h1>
-            <p className="text-sm text-muted-foreground mt-0.5">Open, reconcile and close your daily cash drawer</p>
+            <span className="inline-flex items-center gap-2 rounded-full bg-muted px-3 py-1 text-[12px] font-medium"><span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/50" />No shift open</span>
+            <h2 className="mt-4 text-[26px] font-semibold tracking-[-0.02em]">Start the day’s shift</h2>
+            <p className="mt-1.5 max-w-md text-[14px] leading-relaxed text-muted-foreground">Count the cash already in the drawer and enter it. Every cash sale, refund and expense is tracked against it until you close the shift.</p>
           </div>
-          <button onClick={() => navigate('/register-history')} className="flex items-center gap-1.5 h-9 px-3 text-sm rounded-xl border border-border bg-background hover:bg-muted transition-colors font-medium shrink-0">
-            <History size={14} /> History
-          </button>
-        </div>
-      </motion.div>
-
-      {/* ── Current Session ── */}
-      <motion.div variants={fadeUp} initial="hidden" animate="visible" custom={1}>
-        {session ? (
-          <div className="rounded-2xl border border-emerald-500/30 bg-card shadow-sm overflow-hidden">
-            {/* Open banner */}
-            <div className="relative p-6 border-b" style={{ background: 'linear-gradient(135deg, #0f172a 0%, #064e3b 100%)' }}>
-              <div className="pointer-events-none absolute top-0 right-0 w-40 h-40 rounded-full bg-emerald-500/10 blur-3xl" />
-              <div className="relative z-10 flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2.5 mb-2">
-                    <div className="flex items-center gap-1.5 bg-emerald-500/20 border border-emerald-400/30 rounded-full px-3 py-1">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                      <span className="text-emerald-300 text-xs font-bold uppercase tracking-wider">Register Open</span>
-                    </div>
-                  </div>
-                  <h2 className="text-white text-2xl font-black">Opening Balance: {fmtPKR(session.opening_balance)}</h2>
-                  <p className="text-emerald-300/70 text-sm mt-1 flex items-center gap-1.5"><Clock size={13} /> Opened: {fmtDate(session.opened_at)}</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button onClick={() => setMovementModal(true)}
-                    className="flex items-center gap-2 h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white text-sm font-semibold border border-white/20 transition-colors">
-                    <PlusCircle size={14} /> Cash In/Out
-                  </button>
-                  <button onClick={() => setCloseModal(true)}
-                    className="flex items-center gap-2 h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors shadow-sm">
-                    <Lock size={14} /> Close Register
-                  </button>
-                </div>
-              </div>
+          <form onSubmit={(e) => { e.preventDefault(); openShift(); }} className="space-y-3">
+            <label className="block">
+              <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">Cash in the drawer now</span>
+              <span className="relative block">
+                <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[15px] text-muted-foreground">Rs</span>
+                <input inputMode="decimal" value={opening} onChange={(e) => setOpening(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="0"
+                  className="h-14 w-full rounded-2xl border border-input bg-background pl-12 pr-4 text-[24px] font-semibold tabular-nums outline-none focus:border-foreground/30 focus:ring-4 focus:ring-foreground/[0.06]" />
+              </span>
+            </label>
+            <button type="submit" disabled={busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground text-[14px] font-semibold text-background disabled:opacity-50">
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <Unlock size={16} />} Open shift
+            </button>
+          </form>
+        </motion.section>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+          <motion.section initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE }} className="rounded-[24px] border border-border/60 bg-card p-6 sm:p-7">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/10 px-3 py-1 text-[12px] font-semibold text-emerald-700 dark:text-emerald-400">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />Shift open since {timeOnly(register.opened_at)}
+              </span>
+              <span className="inline-flex items-center gap-2 text-[12.5px] text-muted-foreground"><Avatar name={register.opened_by || 'Owner'} />Opened by {register.opened_by || '—'}</span>
             </div>
-
-            {/* Live stats */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-6">
-              {[
-                { label: 'Cash Sales', value: fmtPKR(liveMovement.cashIn), icon: TrendingUp, color: 'text-emerald-600 bg-emerald-500/10' },
-                { label: 'Cash Out', value: fmtPKR(liveMovement.cashOut), icon: TrendingDown, color: 'text-rose-600 bg-rose-500/10' },
-                { label: 'Expected Cash', value: fmtPKR(expectedBalance), icon: DollarSign, color: 'text-primary bg-primary/10' },
-                { label: 'Opening Balance', value: fmtPKR(session.opening_balance), icon: Banknote, color: 'text-muted-foreground bg-muted/40' },
-              ].map(({ label, value, icon: Icon, color }) => (
-                <div key={label} className="rounded-xl border border-border/40 bg-muted/10 p-4">
-                  <div className={cn('w-9 h-9 rounded-xl flex items-center justify-center mb-2.5', color)}><Icon size={16} /></div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{label}</p>
-                  <p className="text-lg font-black font-mono mt-0.5">{value}</p>
+            <p className="mt-6 text-[13px] text-muted-foreground">Cash that should be in the drawer</p>
+            <p className="mt-1 text-[44px] font-semibold leading-none tracking-[-0.035em]"><Money v={expected} /></p>
+            <div className="mt-6 divide-y divide-border/50 rounded-2xl border border-border/60">
+              {rows.map((r) => (
+                <div key={r.label} className="flex items-center justify-between px-4 py-3 text-[13.5px]">
+                  <span className="flex items-center gap-2.5 text-muted-foreground">
+                    <span className={cn('flex h-6 w-6 items-center justify-center rounded-full', r.sign > 0 ? 'bg-emerald-500/10 text-emerald-600' : r.sign < 0 ? 'bg-rose-500/10 text-rose-600' : 'bg-muted text-foreground/60')}><r.icon size={12} /></span>
+                    {r.label}
+                  </span>
+                  <span className={cn('font-semibold tabular-nums', r.sign > 0 && 'text-emerald-600 dark:text-emerald-400', r.sign < 0 && 'text-rose-600 dark:text-rose-400')}>{r.sign > 0 ? '+' : r.sign < 0 ? '−' : ''}Rs {rs(r.value)}</span>
                 </div>
               ))}
             </div>
-
-            {/* Recent movements */}
-            {sessionMovements.length > 0 && (
-              <div className="px-6 pb-6">
-                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">Cash Movements (This Session)</p>
-                <div className="rounded-xl border border-border/40 overflow-hidden divide-y divide-border/20">
-                  {sessionMovements.map((t) => (
-                    <div key={t.id} className="flex items-center justify-between px-4 py-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className={cn('w-8 h-8 rounded-lg flex items-center justify-center', t.type === 'cash_in' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600')}>
-                          {t.type === 'cash_in' ? <ArrowDownLeft size={14} /> : <ArrowUpRight size={14} />}
-                        </div>
-                        <div>
-                          <p className="text-sm font-semibold">{t.type === 'cash_in' ? 'Cash In' : 'Cash Out'}</p>
-                          <p className="text-xs text-muted-foreground">{t.description || fmtDate(t.date_created)}</p>
-                        </div>
-                      </div>
-                      <span className={cn('font-mono font-bold text-sm', t.type === 'cash_in' ? 'text-emerald-600' : 'text-rose-600')}>
-                        {t.type === 'cash_in' ? '+' : '−'}{fmtPKR(t.amount)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-border/50 bg-card shadow-sm overflow-hidden">
-            <div className="relative p-8 flex flex-col items-center gap-5 text-center" style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1a2a3a 100%)' }}>
-              <div className="pointer-events-none absolute inset-0 opacity-30 bg-[radial-gradient(ellipse_at_center,_#3b82f6_0%,_transparent_70%)]" />
-              <div className="relative z-10 flex flex-col items-center gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-muted/20 border border-white/10 flex items-center justify-center">
-                  <Lock size={28} className="text-white/50" />
-                </div>
-                <div>
-                  <h2 className="text-white text-2xl font-black">Register Closed</h2>
-                  <p className="text-white/50 text-sm mt-1">Start your shift by opening the cash register with today's opening balance</p>
-                </div>
-                <button onClick={() => setOpenModal(true)}
-                  className="flex items-center gap-2 h-11 px-6 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 font-semibold transition-colors shadow-sm">
-                  <Unlock size={16} /> Open Register
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </motion.div>
-
-      {/* ── Session History ── */}
-      <motion.div variants={fadeUp} initial="hidden" animate="visible" custom={2}>
-        <div className="rounded-2xl border border-border/50 bg-card shadow-sm overflow-hidden">
-          <div className="flex items-center gap-3 px-5 py-4 border-b bg-muted/10">
-            <History size={15} className="text-muted-foreground" />
-            <h2 className="text-base font-bold">Register History</h2>
-            <span className="text-xs text-muted-foreground ml-auto">{history.length} closed session{history.length !== 1 ? 's' : ''}</span>
-          </div>
-          {history.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 text-muted-foreground py-12">
-              <Clock size={32} className="opacity-15" />
-              <p className="text-sm">No closed sessions yet</p>
-              <p className="text-xs opacity-70">Sessions appear here after the register is closed</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead><tr className="bg-muted/20 border-b border-border/40">
-                  <th className="text-left text-xs font-semibold text-muted-foreground py-3 pl-5">Opened</th>
-                  <th className="text-left text-xs font-semibold text-muted-foreground py-3">Closed</th>
-                  <th className="text-right text-xs font-semibold text-muted-foreground py-3">Opening</th>
-                  <th className="text-right text-xs font-semibold text-muted-foreground py-3">Sales</th>
-                  <th className="text-right text-xs font-semibold text-muted-foreground py-3">Expected</th>
-                  <th className="text-right text-xs font-semibold text-muted-foreground py-3">Counted</th>
-                  <th className="text-right text-xs font-semibold text-muted-foreground py-3 pr-5">Difference</th>
-                </tr></thead>
-                <tbody>
-                  {history.map((s) => {
-                    const diff = s.difference;
-                    const diffClass = Math.abs(diff) < 1 ? 'text-emerald-600' : diff < 0 ? 'text-rose-600' : 'text-amber-600';
-                    return (
-                      <tr key={s.id} className="border-b border-border/20 last:border-0 hover:bg-muted/20 transition-colors">
-                        <td className="py-3 pl-5 text-xs text-muted-foreground">{fmtDate(s.opened_at)}</td>
-                        <td className="py-3 text-xs text-muted-foreground">{fmtDate(s.closed_at)}</td>
-                        <td className="py-3 text-right font-mono text-sm">{fmtPKR(s.opening_balance)}</td>
-                        <td className="py-3 text-right font-mono text-sm text-emerald-600">{fmtPKR(s.cashIn)}</td>
-                        <td className="py-3 text-right font-mono text-sm">{fmtPKR(s.expectedBalance)}</td>
-                        <td className="py-3 text-right font-mono text-sm">{fmtPKR(s.actual_cash)}</td>
-                        <td className="py-3 pr-5 text-right">
-                          <span className={cn('inline-flex items-center gap-1 font-mono text-sm font-bold', diffClass)}>
-                            {Math.abs(diff) < 1 ? <CheckCircle size={12} /> : <AlertTriangle size={12} />}
-                            {diff >= 0 ? '+' : ''}{fmtPKR(diff)}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </motion.div>
-
-      {/* ── Open Register Modal ── */}
-      <SimpleModal isOpen={openModal} title="Open Register" icon={Unlock} accentColor={{ bg: 'bg-emerald-500/20 border-emerald-400/30', icon: 'text-emerald-300' }} onClose={() => setOpenModal(false)} onConfirm={handleOpen} confirmLabel="Open Register" confirmClass="bg-emerald-600 hover:bg-emerald-700">
-        <div className="space-y-1.5">
-          <label className="text-sm font-semibold">Opening Balance (Cash in Drawer)</label>
-          <div className="relative"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground">PKR</span>
-            <input type="number" min="0" value={openingBalance} onChange={(e) => setOpeningBalance(e.target.value)} placeholder="0" autoFocus
-              className="w-full h-10 pl-11 pr-3 text-sm rounded-md border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/30" />
-          </div>
-          <p className="text-xs text-muted-foreground">Count all cash in the drawer before you start selling</p>
-        </div>
-      </SimpleModal>
-
-      {/* ── Close Register Modal ── */}
-      <SimpleModal isOpen={closeModal} title="Close Register" icon={Lock} accentColor={{ bg: 'bg-rose-500/20 border-rose-400/30', icon: 'text-rose-300' }} onClose={() => setCloseModal(false)} onConfirm={handleClose} confirmLabel="Close Register" confirmClass="bg-rose-600 hover:bg-rose-700">
-        <div className="space-y-4">
-          <div className="rounded-xl border border-border/50 bg-muted/20 p-4 space-y-2 text-sm">
-            {[['Opening Balance', fmtPKR(session?.opening_balance || 0)], ['Cash Sales', fmtPKR(liveMovement.cashIn)], ['Cash Out', fmtPKR(liveMovement.cashOut)], ['Expected', fmtPKR(expectedBalance)]].map(([label, val]) => (
-              <div key={label} className="flex justify-between"><span className="text-muted-foreground">{label}</span><span className="font-semibold font-mono">{val}</span></div>
-            ))}
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-sm font-semibold">Counted Cash in Drawer</label>
-            <div className="relative"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground">PKR</span>
-              <input type="number" min="0" value={closingBalance} onChange={(e) => setClosingBalance(e.target.value)} placeholder={String(Math.round(expectedBalance))} autoFocus
-                className="w-full h-10 pl-11 pr-3 text-sm rounded-md border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/30" />
-            </div>
-            {closingBalance && (
-              <p className={cn('text-xs font-semibold', Math.abs(Number(closingBalance) - expectedBalance) < 1 ? 'text-emerald-600' : Number(closingBalance) < expectedBalance ? 'text-rose-600' : 'text-amber-600')}>
-                Difference: {Number(closingBalance) >= expectedBalance ? '+' : ''}{fmtPKR(Number(closingBalance) - expectedBalance)}
+            {rows.length <= 1 && <p className="mt-3 text-[12.5px] text-muted-foreground">No cash has come in or gone out yet this shift. Cash sales, refunds and expenses will appear here as they happen.</p>}
+            {summary && (summary.cardSales > 0 || summary.salesCount > 0) && (
+              <p className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-muted-foreground">
+                <span>{summary.salesCount} sales this shift · <span className="font-medium tabular-nums text-foreground">Rs {rs(summary.salesTotal)}</span></span>
+                {summary.cardSales > 0 && <span className="inline-flex items-center gap-1.5"><CreditCard size={13} /> Card / online <span className="font-medium tabular-nums text-foreground">Rs {rs(summary.cardSales)}</span> (not in the drawer)</span>}
               </p>
             )}
-          </div>
-        </div>
-      </SimpleModal>
+          </motion.section>
 
-      {/* ── Cash Movement Modal ── */}
-      <SimpleModal isOpen={movementModal} title="Record Cash Movement" icon={DollarSign} accentColor={{ bg: 'bg-blue-500/20 border-blue-400/30', icon: 'text-blue-300' }} onClose={() => setMovementModal(false)} onConfirm={handleMovement} confirmLabel="Record" confirmClass="bg-primary hover:bg-primary/90">
-        <div className="space-y-4">
-          <div className="flex gap-2">
-            {[['cash_in', 'Cash In', 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700', ArrowDownLeft], ['cash_out', 'Cash Out', 'bg-rose-500/10 border-rose-500/25 text-rose-700', ArrowUpRight]].map(([val, label, cls, Icon]) => (
-              <button key={val} onClick={() => setMovementType(val)}
-                className={cn('flex-1 flex items-center justify-center gap-2 h-10 rounded-xl border text-sm font-semibold transition-all',
-                  movementType === val ? cls : 'border-border bg-background text-muted-foreground hover:bg-muted')}>
-                <Icon size={14} /> {label}
+          <motion.section initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE, delay: 0.05 }} className="flex flex-col rounded-[24px] border border-border/60 bg-card p-6 sm:p-7">
+            <h3 className="text-[17px] font-semibold tracking-tight">Close the shift</h3>
+            <p className="mt-1 text-[13px] text-muted-foreground">Count the drawer and enter the amount. We’ll show whether it’s over or short.</p>
+            <form onSubmit={(e) => { e.preventDefault(); closeShift(); }} className="mt-5 flex flex-1 flex-col gap-3">
+              <label className="block">
+                <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">Cash counted</span>
+                <span className="relative block">
+                  <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[15px] text-muted-foreground">Rs</span>
+                  <input ref={countedRef} inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value.replace(/[^0-9.]/g, ''))} placeholder={rs(expected)}
+                    className="h-14 w-full rounded-2xl border border-input bg-background pl-12 pr-4 text-[24px] font-semibold tabular-nums outline-none focus:border-foreground/30 focus:ring-4 focus:ring-foreground/[0.06]" />
+                </span>
+              </label>
+              <AnimatePresence>
+                {diff !== null && (
+                  <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
+                    className={cn('overflow-hidden rounded-2xl px-4 py-3 text-[13.5px] font-medium', Math.abs(diff) < 0.5 ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : diff > 0 ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400' : 'bg-rose-500/10 text-rose-700 dark:text-rose-400')}>
+                    {Math.abs(diff) < 0.5 ? 'Matches exactly — nice.' : diff > 0 ? `Over by Rs ${rs(diff)}` : `Short by Rs ${rs(-diff)}`}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              <label className="block">
+                <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">Note <span className="opacity-60">(optional)</span></span>
+                <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Why it’s over or short, who took cash out…"
+                  className="w-full resize-none rounded-xl border border-input bg-background px-3.5 py-2.5 text-[13.5px] outline-none focus:border-foreground/30 focus:ring-4 focus:ring-foreground/[0.06]" />
+              </label>
+              <button type="submit" disabled={busy} className="mt-auto inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground text-[14px] font-semibold text-background disabled:opacity-50">
+                {busy ? <Loader2 size={16} className="animate-spin" /> : <Lock size={16} />} Close shift
               </button>
+            </form>
+          </motion.section>
+        </div>
+      )}
+
+      {todaysExpenses.length > 0 && (
+        <section className="rounded-[24px] border border-border/60 bg-card">
+          <div className="flex items-center justify-between px-6 pb-3 pt-5">
+            <h3 className="text-[15px] font-semibold">Today’s expenses</h3>
+            <span className="text-[13px] font-semibold tabular-nums">Rs {rs(expensesToday)}</span>
+          </div>
+          <div className="divide-y divide-border/40 border-t border-border/50">
+            {todaysExpenses.slice(0, 8).map((e) => (
+              <div key={e.id} className="flex items-center justify-between px-6 py-2.5 text-[13px]">
+                <span className="min-w-0 truncate"><span className="font-medium">{e.title || e.category || 'Expense'}</span>{e.category && e.title ? <span className="text-muted-foreground"> · {e.category}</span> : null}</span>
+                <span className="shrink-0 tabular-nums text-rose-600 dark:text-rose-400">−Rs {rs(e.amount)}</span>
+              </div>
             ))}
           </div>
-          <div className="space-y-1.5">
-            <label className="text-sm font-semibold">Amount</label>
-            <div className="relative"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground">PKR</span>
-              <input type="number" min="1" value={movementAmount} onChange={(e) => setMovementAmount(e.target.value)} placeholder="0" autoFocus
-                className="w-full h-10 pl-11 pr-3 text-sm rounded-md border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/30" />
-            </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════ History ═══════════════════════════════ */
+function HistoryView() {
+  const { list } = useDataStore();
+  const { summary: summarize } = useRegisterMath();
+  const registers = list('register');
+  const [period, setPeriod] = useState('weekly');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [q, setQ] = useState('');
+  const rows = useMemo(() => {
+    const today = ymd(new Date());
+    const daysAgo = (n) => ymd(new Date(Date.now() - n * 86400000));
+    return registers.filter((r) => {
+      const d = parseDate(r.opened_at); if (!d || isNaN(d.getTime())) return false;
+      const day = ymd(d);
+      if (period === 'today') return day === today;
+      if (period === 'weekly') return day >= daysAgo(6);
+      if (period === 'monthly') return day >= daysAgo(29);
+      if (period === 'custom') return (!from || day >= from) && (!to || day <= to);
+      return true;
+    }).map((r) => {
+      const s = summarize(r);
+      return { ...r, closed: !isOpen(r), cash_sales: s.cashSales, other_sales: s.otherSales, expected: s.expectedCash, actual: r.actual_cash != null ? n0(r.actual_cash) : null };
+    }).sort((a, b) => ts(b.opened_at) - ts(a.opened_at));
+  }, [registers, period, from, to, summarize]);
+  const shown = rows.filter((h) => !q || `${h.opened_by || ''} ${h.closed_by || ''}`.toLowerCase().includes(q.toLowerCase()));
+  const totals = shown.reduce((t, h) => {
+    if (h.closed && h.actual != null) t.diff += h.actual - h.expected;
+    t.sales += h.cash_sales + h.other_sales;
+    return t;
+  }, { diff: 0, sales: 0 });
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-full bg-muted/70 p-0.5">
+            {[['today', 'Today'], ['weekly', '7 days'], ['monthly', '30 days'], ['custom', 'Custom']].map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setPeriod(k)} className={cn('h-8 rounded-full px-3.5 text-[12.5px] font-medium transition-all', period === k ? 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)]' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
+            ))}
           </div>
-          <div className="space-y-1.5">
-            <label className="text-sm font-semibold">Description <span className="text-muted-foreground font-normal">(optional)</span></label>
-            <input value={movementDesc} onChange={(e) => setMovementDesc(e.target.value)} placeholder="e.g. Drawer change, cash withdrawal"
-              className="w-full h-10 px-3 text-sm rounded-md border border-border bg-background focus:outline-none" />
-          </div>
+          {period === 'custom' && (
+            <>
+              <DatePicker value={from} onChange={(e) => setFrom(e.target.value)} placeholder="From" className="w-[150px]" />
+              <DatePicker value={to} onChange={(e) => setTo(e.target.value)} placeholder="To" className="w-[150px]" />
+            </>
+          )}
         </div>
-      </SimpleModal>
+        <div className="relative">
+          <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by person" className="h-10 w-[240px] max-w-full rounded-full border border-border/70 bg-background pl-9 pr-9 text-[13px] outline-none focus:border-foreground/30" />
+          {q && <button type="button" onClick={() => setQ('')} aria-label="Clear" className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"><X size={13} /></button>}
+        </div>
+      </div>
+      {shown.length > 0 && (
+        <p className="text-[13px] text-muted-foreground">
+          {shown.length} shift{shown.length === 1 ? '' : 's'} · sales <span className="font-semibold tabular-nums text-foreground">Rs {rs(totals.sales)}</span> · drawer overall{' '}
+          <span className={cn('font-semibold tabular-nums', Math.abs(totals.diff) < 0.5 ? 'text-emerald-600 dark:text-emerald-400' : totals.diff > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400')}>
+            {Math.abs(totals.diff) < 0.5 ? 'balanced' : `${totals.diff > 0 ? 'over' : 'short'} Rs ${rs(Math.abs(totals.diff))}`}
+          </span>
+        </p>
+      )}
+      <div className="overflow-hidden rounded-[24px] border border-border/60 bg-card">
+        <div className="hidden grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_110px_120px_120px_120px] gap-4 border-b border-border/50 bg-muted/30 px-5 py-2.5 text-[11.5px] font-medium text-muted-foreground md:grid">
+          <span>Shift</span><span>People</span><span className="text-right">Opening</span><span className="text-right">Expected</span><span className="text-right">Counted</span><span className="text-right">Difference</span>
+        </div>
+        {shown.length === 0 ? (
+          <p className="px-6 py-16 text-center text-[13px] text-muted-foreground">No shifts in this period.</p>
+        ) : (
+          <div className="divide-y divide-border/40">
+            {shown.map((h) => {
+              const d = h.closed && h.actual != null ? h.actual - h.expected : null;
+              return (
+                <div key={h.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-5 py-3.5 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_110px_120px_120px_120px]">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-full', h.closed ? 'bg-muted text-foreground/60' : 'bg-emerald-500/10 text-emerald-600')}>{h.closed ? <Lock size={15} /> : <Unlock size={15} />}</span>
+                    <div className="min-w-0">
+                      <p className="truncate text-[13.5px] font-medium">{when(h.opened_at)}</p>
+                      <p className="truncate text-[12px] text-muted-foreground">{h.closed ? `closed ${when(h.closed_at)}` : 'Still open'}</p>
+                    </div>
+                  </div>
+                  <div className="hidden min-w-0 items-center gap-2 md:flex">
+                    <Avatar name={h.opened_by || '?'} />
+                    <span className="truncate text-[12.5px] text-muted-foreground">{h.opened_by || '—'}{h.closed_by && h.closed_by !== h.opened_by ? ` → ${h.closed_by}` : ''}</span>
+                  </div>
+                  <span className="hidden text-right text-[13px] tabular-nums md:block">Rs {rs(h.opening_balance)}</span>
+                  <span className="hidden text-right text-[13px] tabular-nums md:block">{h.closed ? `Rs ${rs(h.expected)}` : '—'}</span>
+                  <span className="hidden text-right text-[13px] font-medium tabular-nums md:block">{h.closed && h.actual != null ? `Rs ${rs(h.actual)}` : '—'}</span>
+                  <span className="text-right">
+                    {d === null ? <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-400">Open</span>
+                      : <span className={cn('rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums', Math.abs(d) < 0.5 ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : d > 0 ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400' : 'bg-rose-500/10 text-rose-700 dark:text-rose-400')}>
+                          {Math.abs(d) < 0.5 ? 'Balanced' : `${d > 0 ? '+' : '−'}Rs ${rs(Math.abs(d))}`}
+                        </span>}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════ Page ═══════════════════════════════ */
+export default function CashRegisterPage({ initialTab = 'today' }) {
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(params.get('tab') === 'history' ? 'history' : initialTab);
+  const [key, setKey] = useState(0);
+  const { refresh } = useDataStore();
+  useEffect(() => setTab(params.get('tab') === 'history' ? 'history' : initialTab), [initialTab, params]);
+  return (
+    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-7 pb-16 pt-2">
+      <motion.section initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: EASE }} className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-[13px] text-muted-foreground">{new Date().toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+          <h1 className="mt-1 text-[32px] font-semibold leading-tight tracking-[-0.025em]">Cash register</h1>
+          <p className="mt-1 text-[14px] text-muted-foreground">Open and close shifts, see today’s cash, and look back at past shifts.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-full bg-muted/70 p-0.5">
+            {[['today', 'Today'], ['history', 'History']].map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setTab(k)} className={cn('h-9 rounded-full px-4 text-[13px] font-medium transition-all', tab === k ? 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.1)]' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
+            ))}
+          </div>
+          <button type="button" onClick={() => { refresh?.(); setKey((k) => k + 1); }} aria-label="Refresh" className="flex h-10 w-10 items-center justify-center rounded-full border border-border/70 bg-card text-muted-foreground hover:text-foreground">
+            <RefreshCw size={15} />
+          </button>
+        </div>
+      </motion.section>
+      {tab === 'today' ? <TodayView key={`t${key}`} /> : <HistoryView key={`h${key}`} />}
     </div>
   );
 }

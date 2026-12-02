@@ -201,10 +201,17 @@ export function MoneyDialog({ open, onClose, title, partyName, dueLabel, due, ac
   }, [open]);
   const amt = Math.max(0, Number(amount) || 0);
   const preview = useMemo(() => (amt > 0 ? plan(amt) : { allocations: [], advance: 0 }), [amt, plan]);
+  // More than is owed becomes an advance — like the desktop, that takes a second, deliberate click.
+  const [confirmAdv, setConfirmAdv] = useState(false);
+  useEffect(() => { setConfirmAdv(false); }, [amount, open]);
   const save = async () => {
     setError('');
     if (!(amt > 0)) return setError('Enter the amount.');
     if (accounts.length && !accountId) return setError('Choose the cash or bank account.');
+    if (preview.advance > 0.5 && !confirmAdv) {
+      setConfirmAdv(true);
+      return setError(`That is ${rs(preview.advance)} more than owed. Check the amount — or press again to keep it as an advance.`);
+    }
     setSaving(true);
     try { await onSave({ amount: amt, method, accountId, note }); onClose(); }
     catch (e) { setError(e?.message || 'Could not save the payment.'); }
@@ -283,7 +290,7 @@ export function MoneyDialog({ open, onClose, title, partyName, dueLabel, due, ac
         <div className="flex gap-2 px-6 py-4 border-t border-border">
           <button type="button" onClick={onClose} disabled={saving} className="h-11 px-4 rounded-xl text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">Cancel</button>
           <button type="button" onClick={save} disabled={saving} className="flex-1 h-11 rounded-xl bg-primary text-primary-foreground text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60">
-            {saving ? 'Saving…' : <><Check size={16} /> Save payment{amt > 0 ? ` · ${rs(amt)}` : ''}</>}
+            {saving ? 'Saving…' : confirmAdv && preview.advance > 0.5 ? <><Check size={16} /> Save with {rs(preview.advance)} advance</> : <><Check size={16} /> Save payment{amt > 0 ? ` · ${rs(amt)}` : ''}</>}
           </button>
         </div>
       </DialogContent>

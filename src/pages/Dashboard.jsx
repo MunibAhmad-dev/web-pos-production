@@ -9,7 +9,7 @@ import {
   ChevronRight, Receipt, HandCoins, PackagePlus,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { isActiveSale, vendorBalances, khataBalances } from '@/lib/ledger';
+import { isActiveSale, vendorBalances, khataBalances, customerKhataNet } from '@/lib/ledger';
 import { computeWindow, buildSaleLookups, parseDate, dayKey } from '@/lib/salesMath';
 import { useAuth } from '../context/AuthContext';
 import { useDataStore } from '../store/dataStore';
@@ -148,7 +148,7 @@ const titleCase = (s) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const { list, refresh, loading, ensureFullHistory } = useDataStore();
+  const { list, refresh, loading, ensureFullHistory, historyLoaded } = useDataStore();
   const threshold = useLowStockThreshold();
   const colors = useChartColors();
   const [period, setPeriod] = useState('week');
@@ -203,19 +203,22 @@ export default function Dashboard() {
     });
   }, [cur, byHour, range]);
 
-  // Same definitions as the desktop dashboard: cash collected = customer payments received in the
-  // period; purchases = non-cancelled purchase bills in the period; discounts on counted sales.
+  // Same definitions as the desktop dashboard: cash collected = money received in the period —
+  // customer payments + walk-in bills (paid at the till, no payment row) + custom-bill payments;
+  // purchases = non-cancelled purchase bills in the period; discounts on counted sales.
   const periodFlow = useMemo(() => {
     const between = (raw, a, b) => { const d = parseDate(raw); return !!d && !isNaN(d) && d >= a && d <= b; };
     const calc = (a, b) => {
       let collected = 0, payments = 0, bought = 0, bills = 0, discounts = 0;
       for (const p of customerPayments) if (between(p.date_added ?? p.date_created, a, b)) { collected += Number(p.amount) || 0; payments++; }
+      for (const x of sales) if (x.customer_id == null && isActiveSale(x) && between(x.date_created, a, b)) collected += Number(x.total) || 0;
+      for (const k of khataPayments) if (k.customer_payment_id == null && between(k.date_created, a, b)) { collected += Number(k.amount) || 0; payments++; }
       for (const p of purchases) if (String(p.status || '').toLowerCase() !== 'cancelled' && between(p.date_created, a, b)) { bought += Number(p.total) || 0; bills++; }
       for (const x of sales) if (isActiveSale(x) && between(x.date_created, a, b)) discounts += Number(x.discount) || 0;
       return { collected, payments, bought, bills, discounts };
     };
     return { cur: calc(range.start, range.end), prev: calc(range.prevStart, range.prevEnd) };
-  }, [customerPayments, purchases, sales, range]);
+  }, [customerPayments, khataPayments, purchases, sales, range]);
 
   const topProducts = useMemo(() => [...cur.productSales.values()].sort((a, b) => b.qty - a.qty).slice(0, 6), [cur]);
   const methodRows = useMemo(() => {
@@ -239,13 +242,13 @@ export default function Dashboard() {
   }, [products, threshold]);
 
   const receivables = useMemo(() => {
-    const kb = khataBalances(khatas, khataPayments, 'customer_id');
+    const kb = customerKhataNet({ khatas, khataPayments, sales, payments: customerPayments, returns: saleReturns, full: historyLoaded });
     const rows = customers
       .map((c) => ({ ...c, balance: (Number(c.outstanding_balance) || 0) + (kb.get(String(c.id)) || 0) }))
       .filter((c) => c.balance > 0.5)
       .sort((a, b) => b.balance - a.balance);
     return { total: rows.reduce((s, c) => s + c.balance, 0), rows };
-  }, [customers, khatas, khataPayments]);
+  }, [customers, khatas, khataPayments, sales, customerPayments, saleReturns, historyLoaded]);
 
   const payables = useMemo(() => {
     // Same as the desktop: purchase debt + open vendor custom bills (khata).
@@ -346,9 +349,9 @@ export default function Dashboard() {
       {/* ── Money in and out, this period ────────────────────────────────── */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          { to: '/payment-ledger', icon: HandCoins, tone: 'bg-teal-500/10 text-teal-600 dark:text-teal-400', label: 'Cash collected',
+          { to: '/transactions?tab=payments', icon: HandCoins, tone: 'bg-teal-500/10 text-teal-600 dark:text-teal-400', label: 'Cash collected',
             value: fmtPKR(periodFlow.cur.collected), delta: <Delta now={periodFlow.cur.collected} before={periodFlow.prev.collected} />,
-            sub: `${periodFlow.cur.payments} customer payment${periodFlow.cur.payments === 1 ? '' : 's'}${cur.revenue > 0 ? ` · ${Math.round((periodFlow.cur.collected / cur.revenue) * 100)}% of sales` : ''}` },
+            sub: `${periodFlow.cur.payments} payment${periodFlow.cur.payments === 1 ? '' : 's'} + walk-in bills${cur.revenue > 0 ? ` · ${Math.round((periodFlow.cur.collected / cur.revenue) * 100)}% of sales` : ''}` },
           { to: '/purchases', icon: PackagePlus, tone: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400', label: 'Purchases',
             value: fmtPKR(periodFlow.cur.bought), delta: <Delta now={periodFlow.cur.bought} before={periodFlow.prev.bought} invert />,
             sub: `${periodFlow.cur.bills} bill${periodFlow.cur.bills === 1 ? '' : 's'} ${periodWord}` },
