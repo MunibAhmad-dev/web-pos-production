@@ -528,7 +528,7 @@ export default function ExpensesPage() {
                 <div class="item"><span class="label">Average</span><span class="val">PKR ${Math.round(avgExpense).toLocaleString('en-PK')}</span></div>
               </div>`;
               await html2pdf().set({
-                margin:10, filename:`Expenses-${new Date().toISOString().slice(0,10)}.pdf`,
+                margin:10, filename:`Expenses-${localStamp().slice(0,10)}.pdf`,
                 html2canvas:{scale:2}, jsPDF:{unit:'mm',format:'a4',orientation:'landscape'},
               }).from(el).save();
             } catch(err){ console.error('PDF export failed',err); }

@@ -8,6 +8,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
+import { localStamp } from '@/lib/customerAccount';
 
 const fmt = (n) => Math.round(Number(n) || 0).toLocaleString('en-PK');
 const fmtPKR = (n) => 'PKR ' + fmt(n);
@@ -79,7 +80,7 @@ async function printPricelist(products, categories, storeName = 'Store', categor
   el.innerHTML = html;
   document.body.appendChild(el);
   await html2pdf().set({
-    margin: 8, filename: `Price-List-${new Date().toISOString().slice(0, 10)}.pdf`,
+    margin: 8, filename: `Price-List-${localStamp().slice(0, 10)}.pdf`,
     html2canvas: { scale: 2 }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
   }).from(el).save();
   document.body.removeChild(el);

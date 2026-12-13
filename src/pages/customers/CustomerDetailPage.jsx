@@ -133,12 +133,12 @@ export default function CustomerDetailPage() {
         amount: amt,
         notes: payNotesBySale[saleId] || '',
         sale_id: saleId,
-        date_added: new Date().toISOString(),
+        date_added: localStamp(),
       });
       await pushEntity('customer', 'update', {
         ...customer,
         outstanding_balance: Math.max(0, Number(customer.outstanding_balance || 0) - amt),
-        updated_at: new Date().toISOString(),
+        updated_at: localStamp(),
       });
       showToast('Payment recorded');
       setPayAmounts((prev) => { const n = { ...prev }; delete n[saleId]; return n; });
@@ -149,7 +149,7 @@ export default function CustomerDetailPage() {
   const cancelSale = async (sale) => {
     if (!window.confirm(`Cancel Sale #${sale.id}? This cannot be undone.`)) return;
     const products = list('product');
-    const now = new Date().toISOString();
+    const now = localStamp();
     try {
       const events = buildCancelSaleEvents({
         sale: get('sale', sale.id) || sale, items: sale.items || [], customer, products,
@@ -184,7 +184,7 @@ ${customer.name} will owe Rs ${Math.round(owes + total).toLocaleString('en-PK')}
 
   const handleSaveEdit = async ({ lines, subtotal, discount, total }) => {
     const sale = editSale;
-    const now = new Date().toISOString();
+    const now = localStamp();
     const originalItems = sale.items || [];
     const originalById = new Map(originalItems.map((i) => [String(i.id), i]));
     const keptIds = new Set(lines.filter((l) => l.saleItemId != null).map((l) => String(l.saleItemId)));

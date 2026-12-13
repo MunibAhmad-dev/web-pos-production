@@ -3,6 +3,7 @@ import Modal from '../ui/Modal';
 import Button from '@/components/ui/action-button';
 import { Input, Select, Textarea } from '@/components/form/fields';
 import { formatCurrency } from '../../utils/format';
+import { localStamp } from '@/lib/customerAccount';
 
 // ── Salary slip HTML ──────────────────────────────────────────────────────────
 function buildSalarySlipHtml({ employee, amount, month, notes, deductions, date }) {
@@ -153,7 +154,7 @@ export default function PaySalaryModal({ open, onClose, onSubmit, employee, acco
     }
     setSaving(true);
     try {
-      const now = new Date().toISOString();
+      const now = localStamp();
       await onSubmit({ amount: amt, month, notes, accountId: accountId || null, deductions: selectedDeductions, deductionTotal });
       setPaid({ amount: amt, month, notes, deductions: selectedDeductions, date: now });
     } catch (err) {

@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import React, { useMemo, useState } from 'react';
 import { usePagination } from '../../hooks/usePagination';
 import { createPortal } from 'react-dom';
@@ -411,7 +412,7 @@ export default function PurchasesPage() {
 
   // Handle checkout
   const handleCheckout = async ({ vendorId, billNo, discount, transport, amountPaid, grandTotal }) => {
-    const now = new Date().toISOString();
+    const now = localStamp();
     const purchaseId = nextId();
     const events = [];
 
@@ -489,7 +490,7 @@ export default function PurchasesPage() {
 
   // Pay vendor
   const handlePay = async (purchase, amount) => {
-    const now = new Date().toISOString();
+    const now = localStamp();
     await pushEntity('vendor_payment', 'create', {
       id: nextId(),
       vendor_id: purchase.vendor_id,
@@ -503,7 +504,7 @@ export default function PurchasesPage() {
 
   // Cancel purchase
   const handleCancel = async (purchase) => {
-    const now = new Date().toISOString();
+    const now = localStamp();
     const events = [{ entityType: 'purchase', operation: 'update', payload: { ...purchase, status: 'Cancelled', updated_at: now } }];
     // Reverse stock
     const items = purchaseItems.filter((pi) => String(pi.purchase_id) === String(purchase.id));
@@ -608,7 +609,7 @@ export default function PurchasesPage() {
           <div class="item"><span class="label">Total Paid</span><span class="val" style="color:#16a34a">PKR ${Math.round(totalPaid).toLocaleString('en-PK')}</span></div>
           <div class="item"><span class="label">Outstanding</span><span class="val" style="color:#b45309">PKR ${Math.round(totalDue).toLocaleString('en-PK')}</span></div>
         </div>`;
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localStamp().slice(0, 10);
       await html2pdf().set({
         margin: 10,
         filename: `Purchases-${filterLabel.trim() || 'All'}-${today}.pdf`,

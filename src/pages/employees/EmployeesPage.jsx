@@ -9,6 +9,7 @@ import PaySalaryModal from '../../components/employees/PaySalaryModal';
 import EmployeeHistoryModal from '../../components/employees/EmployeeHistoryModal';
 import AttendanceModal from '../../components/employees/AttendanceModal';
 import { formatCurrency, formatDateTime } from '../../utils/format';
+import { localStamp } from '@/lib/customerAccount';
 
 function cn(...classes) {
   return classes.filter(Boolean).join(' ');
@@ -200,7 +201,7 @@ export default function EmployeesPage() {
 
   // ── Handlers ───────────────────────────────────────────────────────────────
   const handleSaveEmployee = async (form) => {
-    const now = new Date().toISOString();
+    const now = localStamp();
     if (editing) {
       await pushEntity('employee', 'update', { ...editing, ...form, id: editing.id });
     } else {
@@ -218,7 +219,7 @@ export default function EmployeesPage() {
   const handleUdhar = async ({ type, amount, description, deduct_from_salary }) => {
     const employee = udharTarget;
     const sign = type === 'advance' ? 1 : -1;
-    const now = new Date().toISOString();
+    const now = localStamp();
     await pushBatch([
       {
         entityType: 'employee_advance',
@@ -236,7 +237,7 @@ export default function EmployeesPage() {
 
   const handlePaySalary = async ({ amount, month, notes, accountId, deductions = [], deductionTotal = 0 }) => {
     const employee = payTarget;
-    const now = new Date().toISOString();
+    const now = localStamp();
     const title = `Salary — ${employee.name}${month ? ` (${month})` : ''}`;
 
     const events = [
@@ -338,7 +339,7 @@ export default function EmployeesPage() {
                 <div class="item"><span class="label">Total Udhar</span><span class="val" style="color:#b91c1c">PKR ${Math.round(totalUdharOwed).toLocaleString('en-PK')}</span></div>
               </div>`;
               await html2pdf().set({
-                margin:10, filename:`Employees-${new Date().toISOString().slice(0,10)}.pdf`,
+                margin:10, filename:`Employees-${localStamp().slice(0,10)}.pdf`,
                 html2canvas:{scale:2}, jsPDF:{unit:'mm',format:'a4',orientation:'landscape'},
               }).from(el).save();
             } catch(err){ console.error('PDF export failed',err); }

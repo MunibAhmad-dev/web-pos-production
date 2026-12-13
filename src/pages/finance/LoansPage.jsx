@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import { useState, useMemo } from 'react';
 import {
   TrendingUp, TrendingDown, Scale, Search, X,
@@ -74,7 +75,7 @@ function CustomerDetailPanel({ customer, detail, onClose, onPaymentRecorded }) {
     setSaving(true);
     try {
       const id = nextId();
-      const now = new Date().toISOString();
+      const now = localStamp();
       const { balance: _uiBalance, ...customerRow } = customer; // UI-only field must not reach the customers table
       await pushEvents([
         { entity_type: 'customer_payment', operation: 'create', local_id: id, payload: {
@@ -197,7 +198,7 @@ function VendorDetailPanel({ vendor, ledger, onClose, onPaymentRecorded }) {
       await pushEntity('vendor_payment', 'create', {
         id, vendor_id: vendor.id, amount: amt,
         notes: notes.trim() || `Payment to ${vendor.name}`,
-        date_created: new Date().toISOString(),
+        date_created: localStamp(),
       });
       onPaymentRecorded();
       setAmount(''); setNotes('');

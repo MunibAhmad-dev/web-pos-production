@@ -17,6 +17,7 @@ import { isCancelled } from '@/lib/ledger';
 import { Dialog as UiDialog, DialogContent as UiDialogContent, DialogTitle as UiDialogTitle, DialogDescription as UiDialogDescription } from '@/components/ui/dialog';
 import { Search as SearchIcon, X as XIcon, Plus as PlusIcon, Upload as UploadIcon, Download as DownloadIcon, Tag as TagIcon, Eye as EyeIcon, Pencil as PencilIcon, Printer as PrinterIcon, Trash2 as TrashIcon, ChevronDown as ChevronDownIcon, Package as PackageIcon, Scale as ScaleIcon, Boxes as BoxesIcon } from 'lucide-react';
 import { useStoreFeatures } from '../../hooks/useStoreFeatures';
+import { localStamp } from '@/lib/customerAccount';
 
 // ─── Format helper ────────────────────────────────────────────────────────────
 const fmtPKR = (n) => 'PKR ' + Math.round(n ?? 0).toLocaleString('en-PK');
@@ -109,7 +110,7 @@ function ProductFormModal({ isOpen, isEditing, initialProduct, vendors, categori
     if (isNaN(price) || price <= 0) { showToast('Selling price must be a positive number', 'error'); return; }
     setIsSaving(true);
     try {
-      const now = new Date().toISOString();
+      const now = localStamp();
       const data = {
         name: current.name.trim(),
         price,
@@ -1241,7 +1242,7 @@ export default function ProductsPage() {
     const blob = new Blob([buf], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = `products_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.href = url; a.download = `products_${localStamp().slice(0, 10)}.xlsx`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     URL.revokeObjectURL(url);
     showToast(`${data.length} products exported`);
@@ -1329,7 +1330,7 @@ export default function ProductsPage() {
     setImportProgress({ done: 0, total: validRows.length, errors: [] });
     const errors = [];
     let done = 0;
-    const now = new Date().toISOString();
+    const now = localStamp();
     for (const row of validRows) {
       try {
         if (row._isUpdate && row._existingId) {

@@ -26,6 +26,7 @@ import { useMfgAuth } from '../../context/ManufacturingAuthContext';
 import InvoiceReceiptPreview from '../../components/manufacturing/InvoiceReceiptPreview';
 import { printInvoice, whatsappShare } from '../../lib/invoicePrint';
 import { mfgGetInvoices } from '../../api/manufacturingApi';
+import { localStamp } from '@/lib/customerAccount';
 
 // ─── static catalogues used in edit mode ─────────────────────────────────────
 const PRODUCTS = [
@@ -343,7 +344,7 @@ export default function ManufacturingInvoices() {
           payment_method:   editHeader.payment_method,
           account_id:       editHeader.account_id,
           status:           newStatus,
-          edited_at:        new Date().toISOString(),
+          edited_at:        localStamp(),
         }
       : {
           ...viewing.raw,
@@ -356,7 +357,7 @@ export default function ManufacturingInvoices() {
           payment_method: editHeader.payment_method,
           account_id:     editHeader.account_id,
           status:         newStatus,
-          edited_at:      new Date().toISOString(),
+          edited_at:      localStamp(),
         };
 
     setInvoices(prev => prev.map(inv =>

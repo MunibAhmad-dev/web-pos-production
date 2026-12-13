@@ -14,6 +14,7 @@ import {
 } from '../../components/ui/dialog';
 import { useMfgAuth } from '../../context/ManufacturingAuthContext';
 import { mfgGetSellItems, mfgCreateSale } from '../../api/manufacturingApi';
+import { localStamp } from '@/lib/customerAccount';
 
 const fmt = n => `Rs. ${Number(n || 0).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 
@@ -149,7 +150,7 @@ export default function ManufacturingSell() {
       }).filter(Boolean);
 
       await mfgCreateSale({
-        created_at:       new Date().toISOString(),
+        created_at:       localStamp(),
         customer_name:    form.customer_name.trim(),
         customer_phone:   form.customer_phone.trim(),
         customer_address: '',

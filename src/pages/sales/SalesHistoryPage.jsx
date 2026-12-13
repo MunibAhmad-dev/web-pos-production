@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import { useMemo, useState, useCallback } from 'react';
 import { billNumberOf } from '../../utils/receipt';
 import { Eye, Ban, Pencil, ChevronDown, Clock, Download, FileText, RefreshCw, History } from 'lucide-react';
@@ -186,7 +187,7 @@ export default function SalesHistoryPage() {
     const items = itemsBySale.get(String(sale.id)) || [];
     setCancelling(true);
     try {
-      const now = new Date().toISOString();
+      const now = localStamp();
       const events = buildCancelSaleEvents({
         sale: get('sale', sale.id) || sale, items, now,
         customer: sale.customer_id != null ? customerById.get(String(sale.customer_id)) : null,
@@ -205,7 +206,7 @@ export default function SalesHistoryPage() {
 
   const handleSaveEdit = async ({ lines, subtotal, discount, total }) => {
     const sale = editSale;
-    const now = new Date().toISOString();
+    const now = localStamp();
     const originalItems = itemsBySale.get(String(sale.id)) || [];
     const originalById = new Map(originalItems.map((i) => [i.id, i]));
     const keptIds = new Set(lines.filter((l) => l.saleItemId != null).map((l) => l.saleItemId));

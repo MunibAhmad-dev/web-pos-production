@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -105,7 +106,7 @@ async function printRouteSheet(customers, collections, storeName = 'Store') {
   el.innerHTML = html;
   document.body.appendChild(el);
   await html2pdf().set({
-    margin: 10, filename: `Route-Book-${new Date().toISOString().slice(0, 10)}.pdf`,
+    margin: 10, filename: `Route-Book-${localStamp().slice(0, 10)}.pdf`,
     html2canvas: { scale: 2 }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
   }).from(el).save();
   document.body.removeChild(el);
@@ -178,13 +179,13 @@ export default function RouteBookPage() {
         await pushEntity('customer_payment', 'create', {
           customer_id: Number(customerId),
           amount: amt,
-          date_added: new Date().toISOString(),
+          date_added: localStamp(),
           notes: `Route collection — ${today}`,
         });
         await pushEntity('customer', 'update', {
           ...cust,
           outstanding_balance: Math.max(0, (cust.outstanding_balance || 0) - amt),
-          updated_at: new Date().toISOString(),
+          updated_at: localStamp(),
         });
       }
       showToast(`${entries.length} collection(s) saved`);

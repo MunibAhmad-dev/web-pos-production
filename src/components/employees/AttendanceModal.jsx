@@ -3,6 +3,7 @@ import { X, CheckCircle2, XCircle, Clock, CalendarDays, ChevronLeft, ChevronRigh
 import { cn } from '@/lib/utils';
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
+import { localStamp } from '@/lib/customerAccount';
 
 const STATUS_CONFIG = {
   present:  { label: 'Present',  color: 'bg-emerald-500', text: 'text-emerald-600',  bg: 'bg-emerald-500/10 border-emerald-500/30' },
@@ -69,7 +70,7 @@ export default function AttendanceModal({ employee, onClose }) {
         employee_id: employee.id,
         date,
         status,
-        created_at: new Date().toISOString(),
+        created_at: localStamp(),
       });
     }
   };

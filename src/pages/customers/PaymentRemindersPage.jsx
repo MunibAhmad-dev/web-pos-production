@@ -8,6 +8,7 @@ import {
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { cn } from '@/lib/utils';
+import { localStamp } from '@/lib/customerAccount';
 
 const STATUS_CONFIG = {
   pending:  { label: 'Pending',  icon: Clock,         color: 'text-amber-600',   bg: 'bg-amber-500/10 border-amber-500/30' },
@@ -111,7 +112,7 @@ export default function PaymentRemindersPage() {
   const reminders = list('payment_reminder');
   const customers = list('customer');
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localStamp().slice(0, 10);
 
   const enriched = useMemo(() => {
     return reminders.map(r => {
@@ -154,13 +155,13 @@ export default function PaymentRemindersPage() {
       due_date: form.due_date || null,
       notes: form.notes.trim() || null,
       status: 'pending',
-      date_created: new Date().toISOString(),
+      date_created: localStamp(),
     });
     showToast('Reminder added', 'success');
   };
 
   const handleSettle = async (r) => {
-    await pushEntity('payment_reminder', 'update', { ...r, status: 'settled', settled_at: new Date().toISOString() });
+    await pushEntity('payment_reminder', 'update', { ...r, status: 'settled', settled_at: localStamp() });
     showToast('Marked as settled', 'success');
   };
 

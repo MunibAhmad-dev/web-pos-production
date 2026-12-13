@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import React, { useState, useRef, useMemo } from 'react';
 import { usePagination } from '../../hooks/usePagination';
 import { createPortal } from 'react-dom';
@@ -309,7 +310,7 @@ export default function InventoryPage() {
           ? -Math.abs(Number(adjustmentQty))
           : Number(adjustmentQty);
 
-      const now = new Date().toISOString();
+      const now = localStamp();
       const newStock = Math.max(0, Number(selectedProduct.stock || 0) + qty);
 
       await pushEntity('stock_adjustment', 'create', {
@@ -407,7 +408,7 @@ export default function InventoryPage() {
                   <div class="item"><span class="label">Out of Stock</span><span class="val" style="color:#dc2626">${prodStats.outOfStock}</span></div>
                 </div>`;
                 await html2pdf().set({
-                  margin:10, filename:`Inventory-${new Date().toISOString().slice(0,10)}.pdf`,
+                  margin:10, filename:`Inventory-${localStamp().slice(0,10)}.pdf`,
                   html2canvas:{scale:2}, jsPDF:{unit:'mm',format:'a4',orientation:'landscape'},
                 }).from(el).save();
               } catch(err){ console.error('PDF export failed',err); }

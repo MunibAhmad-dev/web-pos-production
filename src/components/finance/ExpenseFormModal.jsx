@@ -3,11 +3,12 @@ import Modal from '../ui/Modal';
 import Button from '@/components/ui/action-button';
 import { Input, Select } from '@/components/form/fields';
 import { DatePicker } from '@/components/form/date-picker';
+import { localStamp } from '@/lib/customerAccount';
 
 const categories = ['Rent', 'Utilities', 'Salaries', 'Supplies', 'Maintenance', 'Marketing', 'Transport', 'Other'];
 
 export default function ExpenseFormModal({ open, onClose, onSubmit }) {
-  const [form, setForm] = useState({ category: categories[0], amount: '', description: '', date: new Date().toISOString().slice(0, 10) });
+  const [form, setForm] = useState({ category: categories[0], amount: '', description: '', date: localStamp().slice(0, 10) });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -19,7 +20,7 @@ export default function ExpenseFormModal({ open, onClose, onSubmit }) {
     setSaving(true);
     try {
       await onSubmit({ ...form, amount: Number(form.amount) });
-      setForm({ category: categories[0], amount: '', description: '', date: new Date().toISOString().slice(0, 10) });
+      setForm({ category: categories[0], amount: '', description: '', date: localStamp().slice(0, 10) });
       onClose();
     } catch (err) {
       setError(err.response?.data?.error || 'Unable to save expense');

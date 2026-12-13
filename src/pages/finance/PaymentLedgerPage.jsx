@@ -11,6 +11,7 @@ import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { buildTransactionLedger } from '../../utils/ledger';
 import { vendorBalances } from '@/lib/ledger';
+import { localStamp } from '@/lib/customerAccount';
 
 const fmtPKR = (n) => 'PKR ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
 const fmtDateTime = (d) => d ? new Date(d).toLocaleString('en-PK', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
@@ -111,7 +112,7 @@ export default function PaymentLedgerPage() {
         await pushEntity('customer_payment', 'create', {
           customer_id: payTarget.party.id,
           amount: amt,
-          date_added: new Date().toISOString(),
+          date_added: localStamp(),
           notes: '',
           sale_id: null,
         });
@@ -119,7 +120,7 @@ export default function PaymentLedgerPage() {
         await pushEntity('vendor_payment', 'create', {
           vendor_id: payTarget.party.id,
           amount: amt,
-          date_created: new Date().toISOString(),
+          date_created: localStamp(),
           notes: '',
           purchase_id: null,
         });

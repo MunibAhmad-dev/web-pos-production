@@ -11,6 +11,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '../../components/ui/dialog';
 import { mfgGetExpenses, mfgCreateExpense, mfgDeleteExpense, mfgGetAccounts } from '../../api/manufacturingApi';
+import { localStamp } from '@/lib/customerAccount';
 
 const Rs  = n => `Rs. ${Number(n || 0).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 const fmt = d => d ? new Date(d).toLocaleDateString('en-PK', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
@@ -20,7 +21,7 @@ const COMMON_CATEGORIES = [
   'Transport', 'Repair', 'Maintenance', 'Marketing', 'Miscellaneous',
 ];
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localStamp().slice(0, 10);
 const EMPTY_FORM = { title: '', category: '', amount: '', date_added: today(), notes: '', account_id: '' };
 
 export default function ManufacturingExpenses() {

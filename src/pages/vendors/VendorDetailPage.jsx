@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import { useMemo, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -153,7 +154,7 @@ export default function VendorDetailPage() {
         amount: amt,
         notes: payNotesByPO[purchaseId] || '',
         purchase_id: purchaseId,
-        date_created: new Date().toISOString(),
+        date_created: localStamp(),
       });
       showToast('Payment recorded');
       setPayAmounts((prev) => { const n = { ...prev }; delete n[purchaseId]; return n; });
@@ -163,7 +164,7 @@ export default function VendorDetailPage() {
 
   const cancelPO = async (po) => {
     if (!window.confirm(`Cancel ${poNumber(po)}? This cannot be undone.`)) return;
-    const now = new Date().toISOString();
+    const now = localStamp();
     try {
       const events = [{ entityType: 'purchase', operation: 'update', payload: { ...po, status: 'Cancelled', updated_at: now } }];
       // Reverse stock only for received orders (pending orders never added to stock)

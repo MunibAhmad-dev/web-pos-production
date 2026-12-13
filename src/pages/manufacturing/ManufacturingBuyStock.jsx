@@ -12,6 +12,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '../../components/ui/dialog';
 import { mfgGetSellItems, mfgCreatePurchase } from '../../api/manufacturingApi';
+import { localStamp } from '@/lib/customerAccount';
 
 const fmt = n =>
   `Rs. ${Number(n || 0).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
@@ -145,7 +146,7 @@ export default function ManufacturingBuyStock() {
         const paidAmt = Number(form.paid_amount || 0);
         const status  = paidAmt >= total ? 'Completed' : paidAmt > 0 ? 'Partial' : 'Due';
         await mfgCreatePurchase({
-          created_at:     new Date().toISOString(),
+          created_at:     localStamp(),
           vendor_name:    form.vendor_name.trim(),
           vendor_id:      null,
           invoice_number: form.invoice_number.trim(),

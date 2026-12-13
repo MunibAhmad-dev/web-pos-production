@@ -11,6 +11,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { getReceiptSettings } from '../../utils/receipt';
+import { localStamp } from '@/lib/customerAccount';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -18,7 +19,7 @@ const PAGE_LIMIT = 20;
 const fmtPKR  = (n) => 'PKR ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
 const fmtDate = (d) => { try { return new Date(d).toLocaleDateString('en-PK', { day: '2-digit', month: 'short', year: 'numeric' }); } catch { return d; } };
 const fmtDT   = (d) => { try { return new Date(d).toLocaleString('en-PK', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return d; } };
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const todayStr = () => localStamp().slice(0, 10);
 
 // ─── Stat Card ────────────────────────────────────────────────────────────────
 
@@ -57,7 +58,7 @@ function PayRow({ bill, onPaid }) {
         bill_id:    bill.id,
         amount:     n,
         note:       note.trim() || null,
-        date_added: new Date().toISOString(),
+        date_added: localStamp(),
       });
       showToast(`PKR ${n.toLocaleString()} recorded for "${bill.title}"`);
       setAmt(''); setNote(''); setOpen(false);

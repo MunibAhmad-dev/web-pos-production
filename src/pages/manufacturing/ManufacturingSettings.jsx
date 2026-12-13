@@ -14,6 +14,7 @@ import {
   mfgGetExpenses, mfgGetAccounts,
 } from '../../api/manufacturingApi';
 import { useMfgAuth } from '../../context/ManufacturingAuthContext';
+import { localStamp } from '@/lib/customerAccount';
 
 // ── Google Drive config ───────────────────────────────────────────────────────
 const GD_CLIENT_ID = '997460265293-at775rhu7jojvhmeuk6jjn0irammnmuq.apps.googleusercontent.com';
@@ -186,7 +187,7 @@ export default function ManufacturingSettings() {
       });
       if (!up.ok) throw new Error('Upload failed');
 
-      const now = new Date().toISOString();
+      const now = localStamp();
       setGdMeta({ lastBackup: now });
       setGdMetaState(getGdMeta());
       toast.success(`Backup uploaded: ${fileName}`);

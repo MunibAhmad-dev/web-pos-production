@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -307,7 +308,7 @@ function NewBillModal({ vendor, purchases, open, onClose }) {
         notes:        form.notes.trim() || null,
         purchase_id:  form.purchase_id ? Number(form.purchase_id) : null,
         status:       'open',
-        date_created: new Date().toISOString(),
+        date_created: localStamp(),
       });
       showToast('Bill created');
       onClose();
@@ -445,7 +446,7 @@ function BillCard({ bill, vendor, purchases, onDeleteBill, deletingBill }) {
           amount:      amtNum,
           notes:        payNote.trim() || 'Custom bill payment',
           purchase_id:  bill.purchase_id,
-          date_created: new Date().toISOString(),
+          date_created: localStamp(),
         });
         mirroredId = mirrored?.id ?? null;
       }
@@ -454,7 +455,7 @@ function BillCard({ bill, vendor, purchases, onDeleteBill, deletingBill }) {
         khata_id:                  bill.id,
         amount:                    amtNum,
         note:                      payNote.trim() || null,
-        date_created:              new Date().toISOString(),
+        date_created:              localStamp(),
         vendor_payment_id:         mirroredId,
       });
 

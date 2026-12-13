@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import { useEffect, useMemo, useState } from 'react';
 import { usePagination } from '../../hooks/usePagination';
 import { useSearchParams } from 'react-router-dom';
@@ -270,7 +271,7 @@ export default function ReturnsPage() {
     if (invalids.length > 0) { showToast(`Cannot return more than what is left for: ${invalids.map((i) => i.name).join(', ')}`, 'error'); return; }
     setSubmitting(true);
     try {
-      const now = new Date().toISOString();
+      const now = localStamp();
       const returnId = nextId ? nextId() : Date.now() * 1000 + Math.floor(Math.random() * 1000);
       const events = [];
 

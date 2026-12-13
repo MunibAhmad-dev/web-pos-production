@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShoppingBag, CheckCircle2, Undo2, Wallet, Plus, ChevronRight, X, Check, Trash2, CreditCard, Package } from 'lucide-react';
@@ -88,7 +89,7 @@ export default function VendorRecordsSheet({ open, onClose, vendor }) {
       await pushEntity('vendor_payment', 'create', {
         vendor_id: vendor.id,
         amount,
-        date_created: new Date().toISOString(),
+        date_created: localStamp(),
         notes: purchaseId ? (poPayNotes || '') : '',
         purchase_id: purchaseId || null,
       });
@@ -113,7 +114,7 @@ export default function VendorRecordsSheet({ open, onClose, vendor }) {
       await pushEntity('vendor_payment', 'create', {
         vendor_id: vendor.id,
         amount: Math.round(ledger.balance),
-        date_created: new Date().toISOString(),
+        date_created: localStamp(),
         notes: 'Full balance cleared',
         purchase_id: null,
       });

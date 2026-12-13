@@ -24,6 +24,7 @@ import {
 import { useDataStore } from '../../store/dataStore';
 import { useToast }     from '../../context/ToastContext';
 import { cn }           from '@/lib/utils';
+import { localStamp } from '@/lib/customerAccount';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -51,7 +52,7 @@ const STAT_CARDS = [
 
 const fmtDate     = (s) => s ? new Date(s).toLocaleDateString('en-PK', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 const fmtDateTime = (s) => s ? new Date(s).toLocaleString('en-PK', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
-const todayStr    = () => new Date().toISOString().slice(0, 10);
+const todayStr    = () => localStamp().slice(0, 10);
 
 // ─── Status Badge ─────────────────────────────────────────────────────────────
 
@@ -229,7 +230,7 @@ function NewClaimDialog({ open, onOpenChange, customers, products, onSaved }) {
         replacement_received_date: null,
         given_to_customer_date: null,
         notes: form.notes.trim() || null,
-        date_created: new Date().toISOString(),
+        date_created: localStamp(),
       };
       await pushEntity('warranty_claim', 'create', claim);
 
@@ -237,7 +238,7 @@ function NewClaimDialog({ open, onOpenChange, customers, products, onSaved }) {
       if (form.loaner_given && form.product_id) {
         const prod = get('product', form.product_id);
         if (prod) {
-          await pushEntity('product', 'update', { ...prod, stock: Math.max(0, (prod.stock ?? 0) - 1), updated_at: new Date().toISOString() });
+          await pushEntity('product', 'update', { ...prod, stock: Math.max(0, (prod.stock ?? 0) - 1), updated_at: localStamp() });
         }
       }
 
@@ -382,7 +383,7 @@ function ClaimDetailPanel({ claim, onClose, onUpdated, customers }) {
     if (!next) return;
     setAdvancing(true);
     try {
-      const now = new Date().toISOString();
+      const now = localStamp();
       const updated = {
         ...claim,
         status: next.status,
@@ -431,7 +432,7 @@ function ClaimDetailPanel({ claim, onClose, onUpdated, customers }) {
 
   const saveNotes = async () => {
     try {
-      await pushEntity('warranty_claim', 'update', { ...claim, notes, updated_at: new Date().toISOString() });
+      await pushEntity('warranty_claim', 'update', { ...claim, notes, updated_at: localStamp() });
       showToast('Notes updated.');
       setEditNotes(false);
       onUpdated();

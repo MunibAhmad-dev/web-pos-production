@@ -4,6 +4,7 @@ import { ArrowLeft, Wrench, Plus, Search, Clock, CheckCircle2, X, Phone, Package
 import { cn } from '@/lib/utils';
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
+import { localStamp } from '@/lib/customerAccount';
 
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const fmtPKR  = (n) => 'PKR ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
@@ -61,10 +62,10 @@ export default function RepairsPage() {
     try {
       if (editId) {
         const existing = jobs.find((j) => String(j.id) === String(editId));
-        await pushEntity('repair_job', 'update', { ...existing, ...form, estimated_cost: Number(form.estimated_cost) || 0, updated_at: new Date().toISOString() });
+        await pushEntity('repair_job', 'update', { ...existing, ...form, estimated_cost: Number(form.estimated_cost) || 0, updated_at: localStamp() });
         showToast('Job updated');
       } else {
-        await pushEntity('repair_job', 'create', { ...form, estimated_cost: Number(form.estimated_cost) || 0, date_created: new Date().toISOString() });
+        await pushEntity('repair_job', 'create', { ...form, estimated_cost: Number(form.estimated_cost) || 0, date_created: localStamp() });
         showToast('Job created');
       }
       setShowAdd(false);
@@ -76,7 +77,7 @@ export default function RepairsPage() {
 
   const updateStatus = async (job, newStatus) => {
     try {
-      await pushEntity('repair_job', 'update', { ...job, status: newStatus, updated_at: new Date().toISOString() });
+      await pushEntity('repair_job', 'update', { ...job, status: newStatus, updated_at: localStamp() });
       showToast(`Status → ${JOB_STATUS[newStatus]?.label}`);
     } catch { showToast('Update failed', 'error'); }
   };

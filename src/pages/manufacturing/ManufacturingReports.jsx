@@ -15,6 +15,7 @@ import {
 } from '../../components/ui/table';
 import { useMfgAuth } from '../../context/ManufacturingAuthContext';
 import { mfgGetReports } from '../../api/manufacturingApi';
+import { localStamp } from '@/lib/customerAccount';
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 const fmt    = n  => `Rs. ${Math.round(n || 0).toLocaleString()}`;
@@ -33,7 +34,7 @@ const PERIODS = [
 ];
 
 function periodDates(key) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localStamp().slice(0, 10);
   if (key === 'today') return { start: today, end: today };
   if (key === 'week') {
     const d = new Date(); d.setDate(d.getDate() - 6);

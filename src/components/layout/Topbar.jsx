@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { Menu, LogOut, Settings, Search, Bell, Package, AlertTriangle, BellRing, ChevronDown, Sun, Moon, Monitor, Info, Clock, ListChecks, UserRoundCog } from 'lucide-react';
 import { getCurrentStaff, onStaffChange, setCurrentStaff } from '@/lib/staff';
@@ -32,7 +33,7 @@ function NotificationBell({ udharCount = 0 }) {
       .slice(0, 8);
   }, [list, threshold]);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localStamp().slice(0, 10);
   const overdueReminders = useMemo(() => {
     return list('payment_reminder').filter(
       (r) => (r.status === 'pending' || !r.status) && r.due_date && r.due_date < today

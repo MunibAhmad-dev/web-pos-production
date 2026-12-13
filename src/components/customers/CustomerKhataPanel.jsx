@@ -1,3 +1,4 @@
+import { localStamp } from '@/lib/customerAccount';
 import { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -79,7 +80,7 @@ export default function CustomerKhataPanel({ customer, onClose }) {
         title: billTitle.trim(),
         total_amount: amt,
         notes: billNotes.trim() || null,
-        date_created: new Date().toISOString(),
+        date_created: localStamp(),
       });
       setBillTitle(''); setBillAmount(''); setBillNotes('');
       setShowAddBill(false);
@@ -98,7 +99,7 @@ export default function CustomerKhataPanel({ customer, onClose }) {
         customer_id: customer.id,
         amount: Math.min(amt, khata.balance_due),
         note: payNote.trim() || null,
-        date_created: new Date().toISOString(),
+        date_created: localStamp(),
       });
       setPayKhataId(null); setPayAmt(''); setPayNote('');
       showToast('Payment recorded', 'success');

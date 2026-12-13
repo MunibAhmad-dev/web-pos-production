@@ -8,6 +8,7 @@ import {
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { cn } from '@/lib/utils';
+import { localStamp } from '@/lib/customerAccount';
 
 function fmtDate(d) {
   if (!d) return '—';
@@ -161,7 +162,7 @@ export default function GodownPage() {
       qty,
       unit: unit || 'pcs',
       notes: notes || null,
-      date_created: new Date().toISOString(),
+      date_created: localStamp(),
     });
     showToast(`Godown ${type === 'in' ? 'IN' : 'OUT'} recorded`, 'success');
   };
