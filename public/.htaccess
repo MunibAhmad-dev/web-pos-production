@@ -1,4 +1,17 @@
 Options -MultiViews
 RewriteEngine On
-RewriteCond %{REQUEST_FILENAME} !-f
-RewriteRule ^ index.html [QSA,L]
+
+# The home page, and any file that really exists
+RewriteRule ^$ index.html [L]
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^ - [L]
+
+# A script from an older version: say it is gone, so an open tab reloads itself
+RewriteRule ^assets/ - [R=404,L]
+
+# Public pages made by the build: /khata-software is khata-software.html
+RewriteCond %{DOCUMENT_ROOT}/$1.html -f
+RewriteRule ^([a-z-]+)/?$ $1.html [L]
+
+# Everything else is a screen of the app
+RewriteRule ^ app.html [L]

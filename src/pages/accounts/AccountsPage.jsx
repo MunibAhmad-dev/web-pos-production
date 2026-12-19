@@ -234,7 +234,7 @@ export default function AccountsPage() {
         const total = Math.round(rows.reduce((a, r) => a + num(r.amount), 0) * 100) / 100;
         let invoiceBalance = num(customer?.outstanding_balance), khataDue = 0;
         if (customer) {
-          const acct = buildCustomerAccount({ customer, sales, saleItems, payments: custPayments, returns: saleReturns, khatas, khataPayments });
+          const acct = buildCustomerAccount({ customer, sales, saleItems, payments: custPayments, returns: saleReturns, khatas, khataPayments, accountTxns: txns });
           invoiceBalance = num(acct.totals.invoiceBalance); khataDue = num(acct.totals.khataDue);
         }
         return { kind: 'customer_payment', rows, customer, party: customer?.name || 'Customer', amount: total, invoiceBalance, before: invoiceBalance + khataDue, after: invoiceBalance + khataDue + total };

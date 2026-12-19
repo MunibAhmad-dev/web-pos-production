@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Store } from 'lucide-react';
+import { Mark } from './brand/Logo';
 
 /**
  * Full-screen loader shown while the session is checked and the shop's data loads.
@@ -57,7 +57,7 @@ export default function LoadingScreen({ message = 'Starting up…', submessage =
               background: 'linear-gradient(145deg, color-mix(in oklab, var(--primary) 88%, white), var(--primary) 55%, color-mix(in oklab, var(--primary) 80%, black))',
               boxShadow: '0 14px 34px -10px color-mix(in oklab, var(--primary) 55%, transparent), inset 0 1px 0 rgba(255,255,255,.25)',
             }}>
-            <Store size={26} strokeWidth={2.1} />
+            <Mark size={32} />
           </div>
         </div>
 

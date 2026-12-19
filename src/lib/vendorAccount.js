@@ -2,8 +2,9 @@
  * Vendor account maths, following the desktop app:
  *  - purchase balance = Σ per active bill max(0, total − payments linked to it − its returns)
  *                       − Σ unlinked payments (lump Smart Pay, advances, custom-bill share)
- *  - unlinked payments cover the oldest bills first (desktop fifoSpreadCredit)
  *  - open custom bills (vendor khata) are added on top
+ *  - loose money (unlinked payments, overpaid bills) covers the oldest open bills AND custom bills
+ *    together, oldest first (desktop computeCreditSplit)
  *  - Smart Pay (smart-pay-unified-vendor): oldest bills and custom bills first; one payment per
  *    bill plus one unlinked row for the custom-bill share and any extra, sharing payment_group;
  *    one cash/bank 'out' entry tagged [SPG:group]
@@ -28,8 +29,8 @@ export function buildVendorAccount({ vendor, purchases = [], purchaseItems = [],
 
   const group = (arr) => { const m = new Map(); for (const x of arr) { const k = String(x.purchase_id); if (!ids.has(k)) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
   const pItems = group(purchaseItems); const pBatches = group(batches);
-  const paidBy = new Map(); let pool = 0;
-  for (const p of vPayments) { if (unlinked(p)) pool += num(p.amount); else paidBy.set(String(p.purchase_id), (paidBy.get(String(p.purchase_id)) || 0) + num(p.amount)); }
+  const paidBy = new Map();
+  for (const p of vPayments) { if (!unlinked(p)) paidBy.set(String(p.purchase_id), (paidBy.get(String(p.purchase_id)) || 0) + num(p.amount)); }
   const retBy = new Map();
   for (const r of vReturns) retBy.set(String(r.purchase_id), (retBy.get(String(r.purchase_id)) || 0) + num(r.total_returned ?? r.total));
 
@@ -46,17 +47,6 @@ export function buildVendorAccount({ vendor, purchases = [], purchaseItems = [],
     const paid = paidBy.get(k) || 0; const returned = retBy.get(k) || 0;
     return { ...pu, no: purchaseNo(pu), lines, total, paid, returned, cancelled, rawRemaining: cancelled ? 0 : Math.max(0, total - paid - returned) };
   });
-  // Unlinked payments cover the oldest open bills first
-  const credit = new Map(); let left = pool;
-  for (const b of [...bills].sort((a, b2) => ts(a.date_created) - ts(b2.date_created) || num(a.id) - num(b2.id))) {
-    if (left <= 0.01) break;
-    if (b.rawRemaining <= 0.01) continue;
-    const take = Math.min(left, b.rawRemaining); credit.set(String(b.id), take); left -= take;
-  }
-  for (const b of bills) {
-    b.remaining = r2(Math.max(0, b.rawRemaining - (credit.get(String(b.id)) || 0)));
-    b.state = b.cancelled ? 'cancelled' : (b.returned > 0 && b.returned >= b.total - 0.5) ? 'returned' : b.remaining <= 0.5 ? 'paid' : (b.paid > 0 || credit.has(String(b.id)) || b.returned > 0) ? 'partial' : 'unpaid';
-  }
   bills.sort((a, b) => ts(b.date_created) - ts(a.date_created) || num(b.id) - num(a.id));
 
   // Same formula as the desktop's get-vendors
@@ -70,6 +60,36 @@ export function buildVendorAccount({ vendor, purchases = [], purchaseItems = [],
   }).sort((a, b) => ts(b.date_created || b.created_at) - ts(a.date_created || a.created_at));
   const khataDue = r2(customBills.reduce((s, k) => s + k.remaining, 0));
   const kIds = new Set(customBills.map((k) => String(k.id)));
+
+  // Loose money — payments not linked to an active bill (lump payments, advances, payments on cancelled
+  // bills) plus anything overpaid on a bill — pays open bills AND open custom bills together, oldest first:
+  // the order Smart Pay pays in (desktop computeCreditSplit, 15 Dec 2026). Totals above stay as they are.
+  let linkedActive = 0; let excess = 0;
+  for (const b of bills) {
+    if (b.cancelled) continue;
+    linkedActive += b.paid;
+    const due = b.total - b.paid - b.returned;
+    if (due < 0) excess += -due;
+  }
+  const totalPaidAll = vPayments.reduce((t, p) => t + num(p.amount), 0);
+  let left = Math.max(0, totalPaidAll - linkedActive) + excess;
+  const day = (d) => String(d || '').replace('T', ' ').slice(0, 19);
+  const entries = [
+    ...bills.filter((b) => !b.cancelled).map((b) => ({ ref: b, khata: false, date: day(b.date_created), id: num(b.id), raw: b.rawRemaining })),
+    ...customBills.filter((k) => k.remaining > 0.01).map((k) => ({ ref: k, khata: true, date: day(k.date_created || k.created_at), id: num(k.id), raw: k.remaining })),
+  ].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.khata !== b.khata ? (a.khata ? -1 : 1) : a.id - b.id));
+  const credit = new Map();
+  for (const e of entries) {
+    if (left <= 0.01) break;
+    if (e.raw <= 0.01) continue;
+    const take = Math.min(left, e.raw); credit.set(e.ref, take); left -= take;
+  }
+  for (const b of bills) {
+    const c = credit.get(b) || 0;
+    b.remaining = r2(Math.max(0, b.rawRemaining - c));
+    b.state = b.cancelled ? 'cancelled' : (b.returned > 0 && b.returned >= b.total - 0.5) ? 'returned' : b.remaining <= 0.5 ? 'paid' : (b.paid > 0 || c > 0.01 || b.returned > 0) ? 'partial' : 'unpaid';
+  }
+  for (const k of customBills) { const c = credit.get(k) || 0; k.credit = r2(c); k.remaining = r2(Math.max(0, k.remaining - c)); }
 
   const active = bills.filter((b) => !b.cancelled);
   const activeIds = new Set(active.map((b) => String(b.id)));

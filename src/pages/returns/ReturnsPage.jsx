@@ -282,9 +282,10 @@ export default function ReturnsPage() {
         const priorReturned = saleReturns.filter((r) => String(r.sale_id) === sid).reduce((a, r) => a + Number(r.total_returned || 0), 0);
         const credit = Math.max(0, Math.min(totalRefund, Number(selectedDoc.total || 0) - priorReturned));
         const customer = selectedDoc.customer_id != null ? customers.find((c) => String(c.id) === String(selectedDoc.customer_id)) : null;
+        // Desktop create-sale-return: only money paid on this bill can come back as cash. The saved "paid"
+        // status is not used — it stays after the payment is deleted, which refunded cash never received.
         const paidOnSale = list('customer_payment').filter((p) => String(p.sale_id) === sid).reduce((a, p) => a + Number(p.amount || 0), 0);
-        const st = saleStatus(selectedDoc);
-        const due = (!customer || st === 'paid') ? 0
+        const due = !customer ? 0
           : Math.max(0, Number(selectedDoc.total || 0) - paidOnSale - priorReturned - Number(selectedDoc.write_off_amount || 0));
         const reduce = Math.min(due, credit);
         const cashRefunded = Math.round((credit - reduce) * 100) / 100;

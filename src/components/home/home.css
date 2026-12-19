@@ -1,0 +1,265 @@
+/* Only the letters on the register cover and the bill, so it stays small. */
+@font-face {
+  font-family: 'OsaTech Urdu';
+  src: url('./urdu-cover.woff') format('woff');
+  font-weight: 700;
+  font-display: swap;
+}
+
+/* The public home page commits to one look: a photo studio whose backdrop changes colour
+   with every chapter, then plain paper. It does not follow the app's light/dark theme. */
+.hp {
+  --paper: #ffffff;
+  --ink: #0e1b2c;
+  --soft: #4a596b;
+  --rule: #d4dde6;
+  --blue: #0b63b5;
+  --gutter: clamp(20px, 5vw, 88px);
+  --stage-bg: #0b63b5;
+  --stage-ink: #ffffff;
+  font-family: 'Archivo Variable', Archivo, Arial, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  overflow-x: clip;
+  color-scheme: light;
+}
+.hp a, .hp button { -webkit-tap-highlight-color: transparent; }
+.hp :is(a, button):focus-visible { outline: 3px solid currentColor; outline-offset: 3px; border-radius: 6px; }
+
+.hp h1, .hp h2 {
+  font-stretch: 116%;
+  font-weight: 750;
+  letter-spacing: -0.028em;
+  line-height: 1;
+  text-wrap: balance;
+}
+.hp h1 { font-size: clamp(2.45rem, 4.9vw, 5.2rem); }
+.hp h2 { font-size: clamp(2.1rem, 4vw, 4.1rem); }
+.hp h3 { font-size: 1.3rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; }
+
+/* ── Navigation ─────────────────────────────────────────────────────────── */
+
+.hp-nav {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 40;
+  color: var(--stage-ink);
+  transition: background-color .25s, color .25s;
+}
+.hp-nav nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  height: 72px;
+  padding-inline: var(--gutter);
+}
+.hp[data-past='yes'] .hp-nav { color: var(--ink); background: var(--paper); box-shadow: 0 1px 0 var(--rule); }
+.hp-brand { font-size: 1.62rem; }
+.hp-links { display: none; gap: 30px; font-size: .98rem; font-weight: 560; }
+.hp-links a:hover, .hp-foot-links a:hover { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; }
+.hp-actions { display: flex; align-items: center; gap: 8px; }
+.hp-menu-btn { display: inline-grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; }
+.hp-sheet { display: grid; padding: 8px var(--gutter) 24px; background: var(--paper); color: var(--ink); box-shadow: 0 24px 40px -20px rgb(14 27 44 / .35); }
+.hp-sheet a { padding: 13px 0; font-size: 1.1rem; font-weight: 600; border-bottom: 1px solid var(--rule); }
+.hp-sheet .hp-btn { margin-top: 18px; justify-content: center; border: 0; color: #fff; background: var(--blue); }
+
+.hp-signin { display: inline-flex; align-items: center; height: 44px; padding: 0 14px; font-weight: 620; }
+.hp-signin:hover { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; }
+
+/* ── Buttons ────────────────────────────────────────────────────────────── */
+
+.hp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 0 26px;
+  border-radius: 10px;
+  font-size: 1.06rem;
+  font-weight: 680;
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1);
+}
+.hp-btn:active { transform: scale(.97); }
+.hp-btn.fill { background: var(--stage-ink); color: var(--stage-bg); }
+.hp-btn.line { box-shadow: inset 0 0 0 2px currentColor; }
+.hp-btn.small { min-height: 44px; padding: 0 18px; font-size: .98rem; }
+.hp[data-past='yes'] .hp-nav .hp-btn.fill { background: var(--blue); color: #fff; }
+
+/* ── The 3D stage ───────────────────────────────────────────────────────── */
+
+.hp-stage { position: relative; color: var(--stage-ink); }
+/* Holds the pinned view inside the stage without taking any room itself. */
+.hp-track { position: absolute; inset: 0; }
+.hp-view {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100lvh;
+  overflow: hidden;
+  background: var(--stage-bg);
+}
+/* pool of light on the studio backdrop, behind the set */
+.hp-view::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(58% 62% at 70% 44%, rgb(255 255 255 / .26), transparent 72%),
+    linear-gradient(to top, rgb(0 0 0 / .13), transparent 46%);
+}
+.hp-canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .5s; }
+.hp-stage[data-scene='ready'] .hp-canvas { opacity: 1; }
+/* Still of the first camera stop. The scene scales with the width of the window, so a
+   full-width picture lines up with the live one underneath it. */
+.hp-poster { position: absolute; width: 100%; max-width: none; left: 21.5%; top: 51%; transform: translateY(-50%); transition: opacity .35s; }
+.hp-stage[data-scene='ready'] .hp-poster { opacity: 0; transition-delay: .25s; }
+.hp[data-left='yes'] .hp-poster { opacity: 0; }
+
+/* Without WebGL, each chapter carries a picture of its stop instead. */
+.hp-still { position: absolute; right: 4vw; top: 50%; width: 50vw; transform: translateY(-50%); }
+.hp-chapter.right .hp-still { right: auto; left: 4vw; }
+
+.hp-chapter { position: relative; height: calc(100svh * (1 + var(--hold))); }
+.hp-pin {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  height: 100svh;
+  padding: 88px var(--gutter) 40px;
+  pointer-events: none;
+}
+.hp-copy { width: min(38vw, 660px); pointer-events: auto; }
+.hp-copy p { margin-top: 26px; max-width: 34em; font-size: clamp(1.08rem, 1.35vw, 1.3rem); line-height: 1.5; font-weight: 480; text-wrap: pretty; }
+.hp-copy p a { font-weight: 680; text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; white-space: nowrap; }
+.hp-chapter.right .hp-pin { justify-content: flex-end; }
+.hp-chapter.right .hp-copy { width: min(36vw, 600px); }
+.hp-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 36px; }
+
+@media (max-width: 899px), (max-aspect-ratio: 105/100) {
+  .hp-view::before { background: radial-gradient(90% 46% at 50% 34%, rgb(255 255 255 / .26), transparent 74%), linear-gradient(to top, rgb(0 0 0 / .13), transparent 46%); }
+  .hp-pin { align-items: flex-end; padding-bottom: clamp(28px, 5svh, 64px); }
+  .hp-poster { left: 0; top: 28.5%; }
+  .hp-still, .hp-chapter.right .hp-still { left: 50%; right: auto; top: 12svh; width: min(92vw, 50svh); transform: translateX(-50%); }
+  .hp-chapter.right .hp-pin { justify-content: flex-start; }
+  .hp-copy, .hp-chapter.right .hp-copy { width: 100%; max-width: 640px; }
+  .hp h1 { font-size: clamp(2.1rem, 7.4vw, 4.2rem); }
+  .hp h2 { font-size: clamp(2rem, 6.4vw, 3.8rem); }
+  /* keep the last line clear of the chat button */
+  .hp-chapter .hp-copy > p:last-child { padding-right: 62px; }
+  .hp-copy p { margin-top: 14px; font-size: 1.06rem; line-height: 1.42; }
+  .hp-cta { gap: 10px; margin-top: 20px; padding-right: 64px; }
+  .hp-btn { min-height: 50px; padding: 0 16px; font-size: 1rem; }
+}
+
+/* ── Paper sections ─────────────────────────────────────────────────────── */
+
+.hp-band { padding: clamp(80px, 11vw, 168px) var(--gutter); }
+.hp-trades a { text-decoration: underline; text-decoration-thickness: .06em; text-underline-offset: .1em; text-decoration-color: #8fb6da; }
+.hp-trades a:hover { color: var(--blue); text-decoration-color: currentColor; }
+.hp-trades { font-size: clamp(2rem, 5.6vw, 5.6rem); font-weight: 750; font-stretch: 116%; letter-spacing: -0.032em; line-height: 1.04; text-wrap: balance; }
+.hp-more { scroll-margin-top: 130px; display: grid; gap: 40px clamp(32px, 6vw, 110px); padding-top: 0; }
+.hp-more dl { display: grid; gap: 34px 48px; }
+.hp-more dt { font-size: 1.25rem; font-weight: 720; letter-spacing: -0.01em; }
+.hp-more dd { margin-top: 8px; max-width: 40ch; color: var(--soft); font-size: 1.06rem; line-height: 1.55; }
+
+.hp-apps { background: #e6eff7; }
+.hp-apps ul { margin-top: clamp(36px, 5vw, 72px); border-top: 2px solid var(--ink); }
+.hp-apps li { display: grid; gap: 10px 40px; padding: 30px 0; border-bottom: 1px solid #b4c6d8; }
+.hp-apps h3 { font-size: clamp(1.6rem, 2.6vw, 2.5rem); font-stretch: 112%; letter-spacing: -0.025em; line-height: 1.05; }
+.hp-apps h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.hp-apps em { padding: .3em .7em; border-radius: 6px; font-size: .98rem; font-style: normal; font-weight: 680; letter-spacing: 0; color: var(--ink); background: #f0b04f; }
+.hp-apps p { max-width: 46ch; color: #33465a; font-size: 1.08rem; line-height: 1.5; }
+.hp-apps li > a { justify-self: start; align-self: center; font-weight: 700; color: var(--blue); text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 2px; }
+.hp-apps li > a:hover { text-decoration-thickness: 3px; }
+
+.hp-contact { display: grid; gap: 56px; align-items: center; color: #fff; background: var(--blue); padding-block: clamp(80px, 9vw, 140px); }
+.hp-contact p { margin-top: 24px; max-width: 34em; font-size: 1.2rem; line-height: 1.5; }
+.hp-contact .hp-btn.fill { background: #fff; color: var(--blue); }
+
+/* contact details, printed on the same paper as the bill */
+.hp-slip {
+  justify-self: center;
+  width: min(100%, 390px);
+  padding: 40px 30px 52px;
+  color: var(--ink);
+  background: #fdfdfb;
+  --tooth: 9px;
+  mask:
+    linear-gradient(#000 0 0) 0 0 / 100% calc(100% - var(--tooth)) no-repeat,
+    conic-gradient(from -45deg at 50% 100%, #000 25%, transparent 0) 0 100% / calc(var(--tooth) * 2) var(--tooth) repeat-x;
+}
+.hp-slip .wm { display: flex; justify-content: center; font-size: 1.9rem; }
+.hp-slip dl { margin-top: 22px; border-top: 2px dashed #3a4450; }
+.hp-slip dl > div { padding: 15px 0; border-bottom: 2px dashed #3a4450; }
+.hp-slip dt { font-size: .95rem; color: #3a4450; }
+.hp-slip dd { font-size: 1.12rem; font-weight: 700; overflow-wrap: anywhere; user-select: all; }
+.hp-slip > span[lang] { display: block; margin-top: 18px; text-align: center; font: 700 1.9rem/2.1 'OsaTech Urdu', serif; }
+
+/* Questions: plain disclosure rows */
+.hp-faq { display: grid; gap: 40px clamp(32px, 6vw, 110px); }
+.hp-faq details { border-bottom: 1px solid var(--rule); }
+.hp-faq details:first-child { border-top: 2px solid var(--ink); }
+.hp-faq summary { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 22px 0; font-size: 1.22rem; font-weight: 680; line-height: 1.3; cursor: pointer; list-style: none; }
+.hp-faq summary::-webkit-details-marker { display: none; }
+.hp-faq summary::after { content: ''; flex: none; width: 11px; height: 11px; margin-right: 6px; border: solid currentColor; border-width: 0 2.5px 2.5px 0; transform: translateY(-3px) rotate(45deg); transition: transform .2s; }
+.hp-faq details[open] summary::after { transform: translateY(3px) rotate(225deg); }
+.hp-faq summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
+.hp-faq details p { max-width: 60ch; padding: 0 40px 26px 0; color: var(--soft); font-size: 1.1rem; line-height: 1.55; }
+
+/* ── Topic pages ────────────────────────────────────────────────────────── */
+
+.hp-topic .hp-nav { position: absolute; }
+.hp-lede { display: grid; align-items: center; gap: 24px; min-height: min(100svh, 860px); padding: 108px var(--gutter) 56px; color: var(--stage-ink); background: radial-gradient(58% 62% at 72% 46%, rgb(255 255 255 / .24), transparent 72%), linear-gradient(to top, rgb(0 0 0 / .13), transparent 46%), var(--stage-bg); }
+.hp-lede .hp-copy { width: 100%; max-width: 660px; }
+.hp-lede img { width: 100%; height: auto; max-width: 820px; justify-self: center; }
+.hp-parts > div { display: grid; gap: 10px 40px; padding: 30px 0; border-bottom: 1px solid var(--rule); }
+.hp-parts > div:first-child { border-top: 2px solid var(--ink); }
+.hp-parts h2 { font-size: clamp(1.45rem, 2.1vw, 2rem); font-stretch: 110%; letter-spacing: -0.02em; line-height: 1.12; }
+.hp-parts p { max-width: 58ch; color: var(--soft); font-size: 1.14rem; line-height: 1.55; }
+.hp-topic .hp-faq { padding-top: 0; }
+.hp-others { background: #e6eff7; padding-block: clamp(56px, 7vw, 104px); }
+.hp-others ul { display: flex; flex-wrap: wrap; gap: 14px 34px; margin-top: 32px; }
+.hp-others a { font-size: 1.3rem; font-weight: 700; color: var(--blue); text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 2px; }
+.hp-others a:hover { text-decoration-thickness: 3px; }
+
+/* ── Footer: the name at full width, its O the live 3D ring ─────────────── */
+
+.hp-foot { overflow: hidden; padding: clamp(40px, 7vw, 110px) var(--gutter) 96px; color: var(--soft); }
+.hp-signature { color: var(--ink); font-size: calc((100vw - 2 * var(--gutter)) / 4.7); user-select: none; }
+.hp-signature .wm { letter-spacing: -0.045em; }
+.hp-signature .mk { color: #0f74d1; }
+
+.hp-foot-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 18px 48px; margin-top: clamp(28px, 4vw, 56px); padding-top: 26px; border-top: 1px solid var(--rule); color: var(--ink); font-weight: 600; }
+.hp-foot-links nav { display: flex; flex-wrap: wrap; gap: 12px 28px; }
+.hp-foot > p { margin-top: 26px; font-size: .98rem; }
+
+.hp-wa { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%; color: #fff; background: #1fa855; box-shadow: 0 10px 26px -8px rgb(0 0 0 / .5); }
+
+@media (min-width: 900px) {
+  .hp-links { display: flex; }
+  .hp-menu-btn { display: none; }
+  .hp-more { grid-template-columns: 5fr 7fr; }
+  .hp-more dl { grid-template-columns: 1fr 1fr; }
+  .hp-apps li { grid-template-columns: 4fr 6fr 2fr; align-items: center; }
+  .hp-apps li > a { justify-self: end; }
+  .hp-contact { grid-template-columns: 7fr 5fr; }
+  .hp-foot { padding-bottom: 40px; }
+  .hp-faq { grid-template-columns: 5fr 7fr; }
+  .hp-lede { grid-template-columns: 1fr 1.05fr; }
+  .hp-parts > div { grid-template-columns: 5fr 7fr; align-items: baseline; }
+}
+@media (max-width: 899px) {
+  .hp-lede { background: radial-gradient(90% 40% at 50% 76%, rgb(255 255 255 / .24), transparent 74%), linear-gradient(to top, rgb(0 0 0 / .13), transparent 46%), var(--stage-bg); }
+  .hp-lede .hp-cta { padding-right: 0; }
+  .hp-actions > :not(.hp-menu-btn) { display: none; }
+}
+/* small phones: both buttons on one line beside the chat button */
+@media (max-width: 430px) {
+  .hp-chapter .hp-cta { gap: 8px; }
+  .hp-chapter .hp-btn { padding: 0 12px; font-size: .93rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hp-canvas, .hp-poster, .hp-nav, .hp-btn { transition: none; }
+}

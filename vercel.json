@@ -1,5 +1,12 @@
 {
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/:page(khata-software|pharmacy-pos|wholesale-pos|stock-management|offline-pos|general-store-pos|login|register)",
+      "destination": "/:page.html"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/app.html"
+    }
   ]
 }

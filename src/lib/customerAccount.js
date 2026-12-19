@@ -23,6 +23,93 @@ export function newPaymentGroupId() {
   return `sp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** Cash handed back per sale through the till (desktop SALE_REFUND_TXNS_SQL). */
+function refundTxnsBySale(accountTxns = []) {
+  const m = new Map();
+  for (const t of accountTxns) {
+    if (t?.type !== 'out' || t?.category !== 'sale_return') continue;
+    const hit = /^Return for Sale #(\d+)/.exec(String(t.note || ''));
+    if (hit) m.set(hit[1], (m.get(hit[1]) || 0) + num(t.amount));
+  }
+  return m;
+}
+
+/**
+ * What is still owed on each customer bill — the desktop's computeCustomerInvoiceRemaining, line for line,
+ * so a bill reads the same on the desktop, the web and the customer's page. Each non-cancelled bill owes
+ * total − write-off − payments made on it − (returns − cash refunded); money not tied to one of the customer's
+ * open bills (lump payments, payments on cancelled bills, overpaid bills) covers the oldest bills first.
+ * The bill's saved status ("paid") is never trusted: it stays "paid" after its payment is deleted or edited.
+ * Returns Map(saleId → { remaining, credit, linked }).
+ */
+export function invoiceRemaining({ sales = [], payments = [], returns = [], accountTxns = [], khatas = [], khataPayments = [] }) {
+  const out = new Map();
+  // Credit each open custom bill gets from the same spread (desktop computeCreditSplit, 15 Dec 2026):
+  // loose money pays normal AND custom bills together, oldest first — the order Smart Pay pays in.
+  out.khataCredit = new Map();
+  const refundTx = refundTxnsBySale(accountTxns);
+  const ret = new Map(); const cashBack = new Map();
+  for (const r of returns) {
+    const k = String(r.sale_id);
+    ret.set(k, (ret.get(k) || 0) + num(r.total_returned));
+    cashBack.set(k, (cashBack.get(k) || 0) + num(r.cash_refunded));
+  }
+  const linked = new Map(); const paidBy = new Map();
+  for (const p of payments) {
+    if (p.customer_id == null) continue;
+    const c = String(p.customer_id);
+    paidBy.set(c, (paidBy.get(c) || 0) + num(p.amount));
+    if (p.sale_id == null || p.sale_id === '') continue;
+    const k = `${p.sale_id}|${c}`;
+    linked.set(k, (linked.get(k) || 0) + num(p.amount));
+  }
+  const byCustomer = new Map();
+  for (const s of sales) {
+    if (s.customer_id == null || isCancelled(s)) continue;
+    const c = String(s.customer_id); const k = String(s.id);
+    const l = linked.get(`${k}|${c}`) || 0;
+    const refunded = Math.max(cashBack.get(k) || 0, refundTx.get(k) || 0);
+    const due = num(s.total) - num(s.write_off_amount) - l - ((ret.get(k) || 0) - refunded);
+    if (!byCustomer.has(c)) byCustomer.set(c, []);
+    byCustomer.get(c).push({ id: k, date: String(s.date_created || ''), num: num(s.id), due, linked: l });
+  }
+  const khataPaid = new Map();
+  for (const p of khataPayments) khataPaid.set(String(p.khata_id), (khataPaid.get(String(p.khata_id)) || 0) + num(p.amount));
+  const khataBy = new Map();
+  for (const k of khatas) {
+    if (k.customer_id == null || String(k.status || '').toLowerCase() === 'closed') continue;
+    const c = String(k.customer_id);
+    if (!khataBy.has(c)) khataBy.set(c, []);
+    khataBy.get(c).push({ id: String(k.id), date: String(k.date_created || k.created_at || ''), num: num(k.id), raw: Math.max(0, num(k.total_amount) - (khataPaid.get(String(k.id)) || 0)), khata: true });
+  }
+  for (const c of khataBy.keys()) if (!byCustomer.has(c) && paidBy.has(c)) byCustomer.set(c, []);
+  for (const [c, bills] of byCustomer) {
+    let linkedSum = 0; let excess = 0;
+    for (const b of bills) { linkedSum += b.linked; if (b.due < 0) excess += -b.due; b.raw = Math.max(0, b.due); }
+    let pool = Math.max(0, (paidBy.get(c) || 0) - linkedSum) + excess;
+    const credit = new Map();
+    const day = (d) => String(d).replace('T', ' ').slice(0, 19);
+    const entries = [...bills, ...(khataBy.get(c) || [])].sort((a, b2) => {
+      const da = day(a.date), db = day(b2.date);
+      if (da !== db) return da < db ? -1 : 1;
+      if (!!a.khata !== !!b2.khata) return a.khata ? -1 : 1;
+      return a.num - b2.num;
+    });
+    for (const b of entries) {
+      if (pool <= 0.01) break;
+      if (b.raw <= 0.01) continue;
+      const take = Math.min(pool, b.raw);
+      pool -= take;
+      if (b.khata) out.khataCredit.set(b.id, round2(take)); else credit.set(b.id, take);
+    }
+    for (const b of bills) {
+      const cr = credit.get(b.id) || 0;
+      out.set(b.id, { remaining: round2(Math.max(0, b.raw - cr)), credit: round2(cr), linked: round2(b.linked) });
+    }
+  }
+  return out;
+}
+
 /** Open custom bills for one customer, with what's left on each. */
 export function customerKhatas(customerId, khatas = [], khataPayments = []) {
   const paidBy = new Map();
@@ -38,7 +125,7 @@ export function customerKhatas(customerId, khatas = [], khataPayments = []) {
 }
 
 /** Everything the customer screen needs for one customer. */
-export function buildCustomerAccount({ customer, sales = [], saleItems = [], payments = [], returns = [], khatas = [], khataPayments = [] }) {
+export function buildCustomerAccount({ customer, sales = [], saleItems = [], payments = [], returns = [], khatas = [], khataPayments = [], accountTxns = [] }) {
   const cid = String(customer.id);
   const custSales = sales.filter((s) => String(s.customer_id) === cid);
   const saleIds = new Set(custSales.map((s) => String(s.id)));
@@ -53,10 +140,8 @@ export function buildCustomerAccount({ customer, sales = [], saleItems = [], pay
     itemsBySale.get(k).push(it);
   }
   const paidBySale = new Map();
-  let unlinkedPool = 0;
   for (const p of custPayments) {
-    if (p.sale_id == null || p.sale_id === '') unlinkedPool += num(p.amount);
-    else paidBySale.set(String(p.sale_id), (paidBySale.get(String(p.sale_id)) || 0) + num(p.amount));
+    if (p.sale_id != null && p.sale_id !== '') paidBySale.set(String(p.sale_id), (paidBySale.get(String(p.sale_id)) || 0) + num(p.amount));
   }
   const retBySale = new Map(); const refundBySale = new Map();
   for (const r of custReturns) {
@@ -77,21 +162,14 @@ export function buildCustomerAccount({ customer, sales = [], saleItems = [], pay
     const raw = (cancelled || st === 'returned') ? 0 : Math.max(0, total - paid - returned - writeOff);
     return { ...s, items: itemsBySale.get(k) || [], total, paid, returned, refunded: refundBySale.get(k) || 0, writeOff, cancelled, rawRemaining: raw };
   });
-  // Lump payments cover the oldest open invoices first
-  let pool = unlinkedPool;
-  const byOldest = [...invoices].sort((a, b) => ts(a.date_created) - ts(b.date_created) || num(a.id) - num(b.id));
-  const lumpCredit = new Map();
-  for (const inv of byOldest) {
-    if (pool <= 0.01) break;
-    if (inv.rawRemaining <= 0.01) continue;
-    const take = Math.min(pool, inv.rawRemaining);
-    lumpCredit.set(String(inv.id), take);
-    pool -= take;
-  }
+  // Lump payments cover the oldest open invoices first — same rule as the desktop and the Transactions list
+  const owed = invoiceRemaining({ sales: custSales, payments: custPayments, returns: custReturns, accountTxns, khatas: khatas.filter((k) => String(k.customer_id) === cid), khataPayments });
   for (const inv of invoices) {
-    inv.remaining = round2(Math.max(0, inv.rawRemaining - (lumpCredit.get(String(inv.id)) || 0)));
+    const o = owed.get(String(inv.id));
+    const lump = o?.credit || 0;
+    inv.remaining = inv.cancelled || saleStatus(inv) === 'returned' ? 0 : (o ? o.remaining : round2(inv.rawRemaining));
     inv.state = inv.cancelled ? 'cancelled' : saleStatus(inv) === 'returned' ? 'returned'
-      : inv.remaining <= 0.5 ? 'paid' : (inv.paid > 0 || lumpCredit.has(String(inv.id))) ? 'partial' : 'unpaid';
+      : inv.remaining <= 0.5 ? 'paid' : (inv.paid > 0 || inv.returned > 0 || lump > 0.01) ? 'partial' : 'unpaid';
   }
   invoices.sort((a, b) => ts(b.date_created) - ts(a.date_created));
 
@@ -100,12 +178,21 @@ export function buildCustomerAccount({ customer, sales = [], saleItems = [], pay
   const purchased = active.reduce((s, i) => s + i.total - i.writeOff, 0);
   const paidTotal = custPayments.reduce((s, p) => s + num(p.amount), 0);
   const activeIds = new Set(active.map((i) => String(i.id)));
-  const returnedNet = custReturns.filter((r) => activeIds.has(String(r.sale_id)))
-    .reduce((s, r) => s + num(r.total_returned) - num(r.cash_refunded), 0);
+  // Cash handed back on a return: the larger of what the return recorded and the till refund (desktop rule)
+  const refundTx = refundTxnsBySale(accountTxns);
+  const retNet = new Map();
+  for (const r of custReturns) {
+    const k = String(r.sale_id); if (!activeIds.has(k)) continue;
+    const e = retNet.get(k) || { ret: 0, cr: 0 }; e.ret += num(r.total_returned); e.cr += num(r.cash_refunded); retNet.set(k, e);
+  }
+  let returnedNet = 0;
+  for (const [k, e] of retNet) returnedNet += e.ret - Math.max(e.cr, refundTx.get(k) || 0);
   const invoiceBalance = round2(purchased - paidTotal - returnedNet);
 
   const bills = customerKhatas(cid, khatas, khataPayments);
   const khataDue = round2(bills.reduce((s, k) => s + k.remaining, 0));
+  // Per bill: loose money (lump payments, paid ahead) already covering it — the totals above net it once.
+  for (const k of bills) { const cr = owed.khataCredit.get(String(k.id)) || 0; k.credit = cr; k.left = round2(Math.max(0, k.remaining - cr)); }
   const billIds = new Set(bills.map((k) => String(k.id)));
   const billPayments = khataPayments.filter((p) => billIds.has(String(p.khata_id)));
 

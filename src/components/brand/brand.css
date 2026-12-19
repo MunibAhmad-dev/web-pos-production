@@ -1,0 +1,38 @@
+@import '@fontsource-variable/archivo/wdth.css';
+
+/* The mark: a receipt strip curled into an O. Drawn in the current text colour, fading along
+   the strip so the torn end reads as lying on top. */
+.mk { position: relative; display: inline-block; width: 1em; height: 1em; flex: none; }
+.mk i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 54deg, color-mix(in srgb, currentColor 34%, transparent), color-mix(in srgb, currentColor 78%, transparent) 34%, currentColor 62%);
+  -webkit-mask: radial-gradient(closest-side, transparent 48.5%, #000 50% 98.5%, transparent);
+  mask: radial-gradient(closest-side, transparent 48.5%, #000 50% 98.5%, transparent);
+}
+.mk svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+
+.wm {
+  display: inline-flex;
+  align-items: baseline;
+  font-family: 'Archivo Variable', Archivo, Arial, sans-serif;
+  font-weight: 780;
+  font-stretch: 114%;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.wm .mk { width: .8em; height: .8em; margin-right: .045em; transform: translateY(.06em); }
+
+/* The live ring covers the flat one, which stays underneath until WebGL is running. */
+.ring3d { position: absolute; inset: -28.6%; width: 157.2%; height: 157.2%; cursor: pointer; }
+.mk:has(.ring3d[data-ready='true']) > :is(i, svg) { visibility: hidden; }
+
+/* one springy turn when touched */
+.mk { transition: rotate .9s cubic-bezier(.3, 1.6, .4, 1); }
+:is(a, button):hover > .wm .mk, :is(a, button):hover > .mk { rotate: 360deg; }
+@media (prefers-reduced-motion: reduce) {
+  .mk { transition: none; }
+  :is(a, button):hover > .wm .mk, :is(a, button):hover > .mk { rotate: none; }
+}

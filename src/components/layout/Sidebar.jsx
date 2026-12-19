@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
-import { Store, ChevronDown, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
+import { ChevronDown, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
 import { visibleNavGroups } from './navConfig';
 import { useStoreFeatures } from '@/hooks/useStoreFeatures';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
-
+import { Mark } from '@/components/brand/Logo';
 
 function readSet(key, fallback) {
   try {
@@ -80,7 +80,7 @@ export default function SidebarNav({ className = '', collapsible = false, collap
       <div className={cn('flex h-16 shrink-0 items-center border-b border-border/70', isCollapsed ? 'justify-center' : 'gap-3 px-4')}>
         <Link to="/dashboard" className="relative shrink-0" aria-label={storeName}>
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-            <Store size={17} strokeWidth={2.2} />
+            <Mark size={20} />
           </span>
           <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-emerald-500" title="Connected" />
         </Link>

@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { isCancelled, saleStatus, buildCancelSaleEvents, buildSaleRefundTxn } from '@/lib/ledger';
-import { buildCustomerAccount, parseDate, localStamp } from '@/lib/customerAccount';
+import { buildCustomerAccount, invoiceRemaining, parseDate, localStamp } from '@/lib/customerAccount';
 import { formatInvoiceId } from '../../utils/receipt';
 
 export const num = (v) => Number(v) || 0;
@@ -38,9 +38,12 @@ export function useSaleRows() {
   const { list } = useDataStore();
   const sales = list('sale'); const saleItems = list('sale_item'); const payments = list('customer_payment');
   const returns = list('sale_return'); const returnItems = list('sale_return_item');
-  const customers = list('customer'); const products = list('product');
+  const customers = list('customer'); const products = list('product'); const accountTxns = list('account_txn');
+  const khatas = list('customer_khata'); const khataPayments = list('customer_khata_payment');
 
   return useMemo(() => {
+    // What each customer bill still owes, worked out from the money (desktop computeCustomerInvoiceRemaining)
+    const owed = invoiceRemaining({ sales, payments, returns, accountTxns, khatas, khataPayments });
     const cust = new Map(customers.map((c) => [String(c.id), c]));
     const prod = new Map(products.map((p) => [String(p.id), p]));
     const items = new Map();
@@ -53,23 +56,27 @@ export function useSaleRows() {
       const k = String(s.id); const customer = s.customer_id != null ? cust.get(String(s.customer_id)) || null : null;
       const st = saleStatus(s); const cancelled = isCancelled(s);
       const total = num(s.total); const p = paid.get(k) || 0; const returned = ret.get(k) || 0; const writeOff = num(s.write_off_amount);
-      const remaining = (cancelled || !s.customer_id || ['returned', 'paid'].includes(st)) ? 0 : Math.max(0, total - p - returned - writeOff);
+      // Never trust the saved "paid" status: it stays after the payment is deleted or edited, or the bill grows.
+      const o = s.customer_id != null ? owed.get(k) : null;
+      const remaining = (cancelled || !s.customer_id || st === 'returned') ? 0
+        : o ? o.remaining : Math.max(0, total - p - returned - writeOff);
+      const lump = o?.credit || 0;
       const fullyReturned = st === 'returned' || (returned > 0 && returned >= total - 0.5);
-      const state = cancelled ? 'cancelled' : fullyReturned ? 'returned' : remaining <= 0.5 ? 'paid' : (p > 0 || returned > 0) ? 'partial' : 'unpaid';
+      const state = cancelled ? 'cancelled' : fullyReturned ? 'returned' : remaining <= 0.5 ? 'paid' : (p > 0 || returned > 0 || lump > 0.01) ? 'partial' : 'unpaid';
       const lines = (items.get(k) || []).map((it) => ({ ...it, returnedQty: retQty.get(String(it.id)) || 0, view: lineView(it, prod.get(String(it.product_id))) }));
       const no = formatInvoiceId(s.id, s.date_created);
       return {
         kind: 'sale', key: `s${k}`, id: s.id, raw: s, no, date: s.date_created,
         party: customer?.name || 'Walk-in customer', phone: customer?.phone || '', customer,
         total, subtotal: num(s.subtotal ?? s.total), discount: num(s.discount),
-        paid: !s.customer_id && !cancelled ? total : p, returned, refunded: refund.get(k) || 0, writeOff,
+        paid: !s.customer_id && !cancelled ? total : o ? r2(o.linked + lump) : p, returned, refunded: refund.get(k) || 0, writeOff,
         remaining: r2(remaining), state, edited: !!s.edited_at,
         method: s.payment_method || '', lines,
         itemsSummary: lines.map((l) => `${l.product_name} ×${qtyFmt(l.quantity)}`).join(', '),
         search: `${no} ${s.id} ${customer?.name || 'walk-in'} ${customer?.phone || ''} ${s.payment_method || ''} ${lines.map((l) => l.product_name).join(' ')}`.toLowerCase(),
       };
     }).sort((a, b) => ts(b.date) - ts(a.date) || num(b.id) - num(a.id));
-  }, [sales, saleItems, payments, returns, returnItems, customers, products]);
+  }, [sales, saleItems, payments, returns, returnItems, customers, products, accountTxns, khatas, khataPayments]);
 }
 
 /** Edit items and cancel — stock follows the change; the customer's balance moves with the total. */
@@ -91,7 +98,7 @@ export function useSaleActions() {
         customer: row.customer,
         sales: list('sale').map((s) => (String(s.id) === String(row.id) ? { ...s, status: 'Cancelled' } : s)),
         payments: list('customer_payment').filter((p) => !gone.has(String(p.id))),
-        returns: list('sale_return'),
+        returns: list('sale_return'), accountTxns: list('account_txn'),
       });
       const ev = events.find((e) => e.entityType === 'customer' && String(e.payload.id) === String(row.customer.id));
       if (ev) ev.payload = { ...ev.payload, outstanding_balance: r2(acct.totals.invoiceBalance) };
@@ -130,7 +137,7 @@ export function useSaleActions() {
       if (p && d) events.push({ entityType: 'product', operation: 'update', payload: { ...p, stock: Math.max(0, num(p.stock) + d), updated_at: now } });
     }
     if (row.customer && Math.abs(total - row.total) > 0.005) {
-      const acct = buildCustomerAccount({ customer: row.customer, sales: list('sale'), payments: list('customer_payment'), returns: list('sale_return') });
+      const acct = buildCustomerAccount({ customer: row.customer, sales: list('sale'), payments: list('customer_payment'), returns: list('sale_return'), accountTxns: list('account_txn') });
       events.push({ entityType: 'customer', operation: 'update', payload: { ...row.customer, outstanding_balance: r2(acct.totals.invoiceBalance + (total - row.total)), updated_at: now } });
     }
     await pushBatch(events);
@@ -203,7 +210,7 @@ export function ReturnDialog({ row, onClose }) {
         if (p) events.push({ entityType: 'product', operation: 'update', payload: { ...p, stock: num(p.stock) + q, updated_at: now } });
       }
       if (row.customer && offBalance > 0.009) {
-        const acct = buildCustomerAccount({ customer: row.customer, sales: list('sale'), payments: list('customer_payment'), returns: list('sale_return') });
+        const acct = buildCustomerAccount({ customer: row.customer, sales: list('sale'), payments: list('customer_payment'), returns: list('sale_return'), accountTxns: list('account_txn') });
         events.push({ entityType: 'customer', operation: 'update', payload: { ...row.customer, outstanding_balance: r2(acct.totals.invoiceBalance - offBalance), updated_at: now } });
       }
       await pushBatch(events);

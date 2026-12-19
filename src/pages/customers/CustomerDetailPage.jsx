@@ -15,7 +15,7 @@ import { useAuth } from '../../context/AuthContext';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { getReceiptSettings, printInvoice, buildWhatsAppLink, buildAccountStatementHtml, downloadStatementPdf, shareStatementViaWhatsApp } from '../../utils/receipt';
 import { isCancelled, saleStatus as saleStatusLc, buildCancelSaleEvents } from '@/lib/ledger';
-import { localStamp } from '@/lib/customerAccount';
+import { localStamp, buildCustomerAccount, invoiceRemaining } from '@/lib/customerAccount';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const fmtPKR = (n) => 'PKR ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
@@ -66,6 +66,7 @@ export default function CustomerDetailPage() {
   const allReturnItems = list('sale_return_item');
   const allKhatas = list('customer_khata');
   const allKhataPayments = list('customer_khata_payment');
+  const allAccountTxns = list('account_txn');
 
   const data = useMemo(() => {
     if (!customer) return null;
@@ -83,26 +84,27 @@ export default function CustomerDetailPage() {
     const totalTaken = custSales.filter((s) => !isCancelled(s)).reduce((s, sale) => s + Number(sale.total || 0), 0);
     const totalPaid = custPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
     const totalReturned = custReturns.reduce((s, r) => s + Number(r.total_returned || 0), 0);
-    const balance = Math.max(0, totalTaken - totalPaid - totalReturned);
-
-    const khataBalance = allKhatas
-      .filter((k) => String(k.customer_id) === cid)
-      .reduce((s, k) => {
-        const paid = allKhataPayments.filter((p) => String(p.khata_id) === String(k.id)).reduce((a, p) => a + Number(p.amount || 0), 0);
-        return s + Math.max(0, Number(k.total_amount || 0) - paid);
-      }, 0);
+    // Same sums as the desktop and the customer list: write-offs and cash refunds count, closed custom
+    // bills don't, and money paid ahead on normal bills comes off the custom bills.
+    const acct = buildCustomerAccount({ customer, sales: custSales, payments: custPayments, returns: custReturns, khatas: allKhatas, khataPayments: allKhataPayments, accountTxns: allAccountTxns });
+    const invoiceBalance = Number(acct.totals.invoiceBalance) || 0;
+    const balance = Math.max(0, invoiceBalance);
+    const khataBalance = Math.max(0, (Number(acct.totals.khataDue) || 0) - Math.max(0, -invoiceBalance));
     const totalBalance = balance + khataBalance;
+    const owed = invoiceRemaining({ sales: custSales, payments: custPayments, returns: custReturns, accountTxns: allAccountTxns, khatas: allKhatas.filter((k) => String(k.customer_id) === String(customer.id)), khataPayments: allKhataPayments });
 
     const enhancedSales = custSales.map((sale) => {
       const items = allSaleItems.filter((i) => String(i.sale_id) === String(sale.id));
       const linkedPayments = custPayments.filter((p) => String(p.sale_id) === String(sale.id));
       const linkedReturns = custReturns.filter((r) => String(r.sale_id) === String(sale.id));
-      const amountPaid = linkedPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
       const amountReturned = linkedReturns.reduce((s, r) => s + Number(r.total_returned || 0), 0);
-      // Desktop rules: 'paid' = settled (unified smart-pay rows carry no sale_id); 'completed' is just the default.
+      // From the money, like the desktop: payments on this bill plus any lump payment that covered it.
+      // The saved "paid" status is not trusted — it stays after the payment is deleted or edited.
       const st = saleStatusLc(sale);
-      const remaining = (isCancelled(sale) || st === 'paid' || st === 'returned')
-        ? 0 : Math.max(0, Number(sale.total || 0) - amountPaid - amountReturned - Number(sale.write_off_amount || 0));
+      const o = owed.get(String(sale.id));
+      const amountPaid = o ? o.linked + o.credit : linkedPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
+      const remaining = (isCancelled(sale) || st === 'returned') ? 0
+        : o ? o.remaining : Math.max(0, Number(sale.total || 0) - amountPaid - amountReturned - Number(sale.write_off_amount || 0));
       return { ...sale, items, linkedPayments, linkedReturns, amountPaid, amountReturned, remaining };
     });
 
@@ -113,7 +115,7 @@ export default function CustomerDetailPage() {
     ].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
 
     return { sales: enhancedSales, payments: custPayments, returns: custReturns, activity, totalTaken, totalPaid, totalReturned, balance, khataBalance, totalBalance };
-  }, [customer, allSales, allSaleItems, allPayments, allReturns, allKhatas, allKhataPayments]);
+  }, [customer, allSales, allSaleItems, allPayments, allReturns, allKhatas, allKhataPayments, allAccountTxns]);
 
   const timeline = useMemo(() => {
     if (!data) return [];

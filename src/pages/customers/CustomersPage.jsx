@@ -42,8 +42,8 @@ function CustomerAccount({ customer, onBack, onEdit, onDelete }) {
   const khatas = list('customer_khata'); const khataPayments = list('customer_khata_payment');
   const accounts = list('account'); const accountTxns = list('account_txn');
 
-  const account = useMemo(() => buildCustomerAccount({ customer, sales, saleItems, payments, returns, khatas, khataPayments }),
-    [customer, sales, saleItems, payments, returns, khatas, khataPayments]);
+  const account = useMemo(() => buildCustomerAccount({ customer, sales, saleItems, payments, returns, khatas, khataPayments, accountTxns }),
+    [customer, sales, saleItems, payments, returns, khatas, khataPayments, accountTxns]);
   const t = account.totals;
   const invDate = useMemo(() => new Map(account.invoices.map((i) => [String(i.id), i.date_created])), [account]);
   const invNo = (id) => formatInvoiceId(id, invDate.get(String(id)));
@@ -382,6 +382,7 @@ export default function CustomersPage() {
 
   const customers = list('customer'); const sales = list('sale'); const payments = list('customer_payment');
   const returns = list('sale_return'); const khatas = list('customer_khata'); const khataPayments = list('customer_khata_payment');
+  const accountTxns = list('account_txn');
 
   // Desktop balance: Σ(active invoice − write-off) − Σ payments − Σ(returns − cash refunded) + open custom bills
   const rows = useMemo(() => {
@@ -396,22 +397,26 @@ export default function CustomersPage() {
       const v = (Number(s.total) || 0) - (Number(s.write_off_amount) || 0); a.purchased += v; a.net += v;
     }
     for (const p of payments) { const a = p.customer_id != null && get(p.customer_id); if (!a) continue; a.paid += Number(p.amount) || 0; a.net -= Number(p.amount) || 0; a.last = Math.max(a.last, ts(p.date_added || p.date_created)); }
-    for (const r of returns) { const a = owner.get(String(r.sale_id)); if (a) a.net -= (Number(r.total_returned) || 0) - (Number(r.cash_refunded) || 0); }
+    // Returns lower the debt; cash handed back raises it again (the larger of the return's record and the till refund, desktop rule)
+    const refundTx = new Map();
+    for (const t of accountTxns) { const m = t?.type === 'out' && t?.category === 'sale_return' && /^Return for Sale #(\d+)/.exec(String(t.note || '')); if (m) refundTx.set(m[1], (refundTx.get(m[1]) || 0) + (Number(t.amount) || 0)); }
+    const retBySale = new Map();
+    for (const r of returns) { const k = String(r.sale_id); if (!owner.has(k)) continue; const e = retBySale.get(k) || { ret: 0, cr: 0 }; e.ret += Number(r.total_returned) || 0; e.cr += Number(r.cash_refunded) || 0; retBySale.set(k, e); }
+    for (const [k, e] of retBySale) owner.get(k).net -= e.ret - Math.max(e.cr, refundTx.get(k) || 0);
     const kPaid = new Map(); for (const p of khataPayments) kPaid.set(String(p.khata_id), (kPaid.get(String(p.khata_id)) || 0) + (Number(p.amount) || 0));
     for (const k of khatas) { if (String(k.status || '').toLowerCase() === 'closed') continue; const a = get(k.customer_id); if (a) a.khata += Math.max(0, (Number(k.total_amount) || 0) - (kPaid.get(String(k.id)) || 0)); }
-    // Balance = the customer's stored bill balance (kept by the desktop and by this app on every sale /
-    // payment, never below 0 — same number the desktop and the dashboard show) + open custom bills.
-    // Recomputing it here from loaded bills was wrong for older customers (only recent bills are loaded)
-    // and counted unlinked payments that the desktop doesn't.
-    // Like the desktop: money paid ahead on normal bills reduces what the custom bills still owe (only with
-    // the full history loaded — a partial window would make old customers look paid ahead).
+    // Balance = bill balance + open custom bills, the desktop's sum. With the full history loaded it is worked
+    // out from the bills — the same sum the customer's page shows — so the list can't read "settled" off a stored
+    // figure another device left behind. With only recent bills loaded, the stored balance is used instead
+    // (old bills are missing). Money paid ahead on normal bills reduces what custom bills owe (full history only).
     return customers.map((c) => {
       const a = get(c.id); const stored = Number(c.outstanding_balance);
       const credit = historyLoaded ? Math.max(0, -a.net) : 0;
       const khataNet = Math.max(0, a.khata - credit);
-      return { ...c, purchased: a.purchased, paid: a.paid, balance: r2((Number.isFinite(stored) ? stored : Math.max(0, a.net)) + khataNet), last: a.last };
+      const billBalance = historyLoaded ? Math.max(0, a.net) : (Number.isFinite(stored) ? stored : Math.max(0, a.net));
+      return { ...c, outstanding_balance: historyLoaded ? r2(billBalance) : c.outstanding_balance, purchased: a.purchased, paid: a.paid, balance: r2(billBalance + khataNet), last: a.last };
     });
-  }, [customers, sales, payments, returns, khatas, khataPayments, historyLoaded]);
+  }, [customers, sales, payments, returns, khatas, khataPayments, accountTxns, historyLoaded]);
 
   const counts = useMemo(() => ({ all: rows.length, owing: rows.filter((r) => r.balance > 0.5).length, credit: rows.filter((r) => r.balance < -0.5).length, settled: rows.filter((r) => Math.abs(r.balance) <= 0.5).length }), [rows]);
   const receivable = useMemo(() => rows.filter((r) => r.balance > 0.5).reduce((s, r) => s + r.balance, 0), [rows]);

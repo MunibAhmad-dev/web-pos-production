@@ -1,5 +1,6 @@
+import { Mark } from '../components/brand/Logo';
 import {
-  Store, Code2, Smartphone, Mail, MessageCircle,
+  Code2, Smartphone, Mail, MessageCircle,
   Database, Cpu, Server, Layers, Shield, Zap, Package,
   Users, Wallet, ShoppingCart, BarChart3, FileText, Settings,
   Truck, Receipt, CheckCircle2, Award, Wrench, CreditCard,
@@ -38,7 +39,7 @@ export default function AboutPage() {
             <div>
               <div className="flex items-center gap-3 mb-4">
                 <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center">
-                  <Store size={24} className="text-sky-300" />
+                  <Mark size={26} className="text-sky-300" />
                 </div>
                 <div>
                   <div className="font-black text-xl tracking-tight">OsaTech POS</div>
