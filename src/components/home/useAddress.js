@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useNavigationType } from 'react-router-dom';
 import { turnTabIcon } from '../brand/tabIcon';
 
 /**
@@ -7,6 +8,10 @@ import { turnTabIcon } from '../brand/tabIcon';
  * @param places [{ id, bg }] in page order; the first one is the plain address
  */
 export default function useAddress(places) {
+  const followedLink = useNavigationType() === 'PUSH';
+  // a page opened from a link starts at its top; Back and reload keep their place
+  useEffect(() => { if (followedLink && !window.location.hash) window.scrollTo(0, 0); }, [followedLink]);
+
   useEffect(() => {
     let current = 0;
     let settle = 0;

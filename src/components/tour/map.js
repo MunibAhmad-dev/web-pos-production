@@ -117,7 +117,7 @@ function roadName(name) {
 
 /* ── Camera ───────────────────────────────────────────────────────────────── */
 
-const OVER = { pos: V(-5, 50, 34), look: V(0, 0, 2.6), drift: V(3, -1.5, -1), width: 50, fill: 0.97 };
+const OVER = { pos: V(-5, 50, 34), look: V(0, 0, 2.6), drift: V(3, -1.5, -1), width: 50, fill: 0.88 };
 const near = (i, dx, y, dz, look, width) => ({
   pos: V(PLACES[i].x + dx, y, PLACES[i].z + dz),
   look: V(PLACES[i].x + look[0], look[1], PLACES[i].z + look[2]),
@@ -129,7 +129,7 @@ const SHOTS = [
   OVER,
   near(0, -2.4, 5.6, 16, [0.5, 1.7, 1.2], 9),
   near(1, 2.6, 5.4, 15, [0.2, 1.5, 1.1], 8.4),
-  near(2, -1.6, 8.8, 12, [0, 0.4, 1.3], 8),
+  near(2, -1.6, 8.8, 13, [0.7, 0.4, 1.3], 9.4),
   near(3, 3, 5.2, 14.5, [0, 1.4, 1.2], 8.2),
   near(4, -2.8, 5.8, 15.5, [0.1, 1.8, 1.1], 8.6),
   near(5, 2.4, 5, 15.5, [0.5, 1.7, 1.3], 8.8),

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Contact, Questions, SiteFooter, SiteNav, WhatsAppButton, usePageMeta } from '../components/home/SiteParts';
+import { Contact, Questions, SiteFooter, SiteNav, usePageMeta } from '../components/home/SiteParts';
+import ChatButton from '../components/chat/ChatButton';
 import { turnTabIcon } from '../components/brand/tabIcon';
 import { TOPICS } from '../content/site';
 import '../components/home/home.css';
@@ -40,7 +41,7 @@ export default function TopicPage({ topic }) {
         <Contact />
       </main>
       <SiteFooter />
-      <WhatsAppButton />
+      <ChatButton />
     </div>
   );
 }

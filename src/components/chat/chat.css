@@ -1,0 +1,83 @@
+/* Chat on the public pages. Uses the colours set on .hp (home.css). */
+.ch-open {
+  position: fixed; right: 20px; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 50;
+  display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 22px 0 18px; border-radius: 27px;
+  font-weight: 680; color: #fff; background: var(--ink); box-shadow: 0 0 0 2px rgb(255 255 255 / .28), 0 12px 28px -10px rgb(0 0 0 / .6); cursor: pointer;
+}
+.ch-open:hover { background: #1b3048; }
+.ch-open:active { transform: scale(.97); }
+.ch-open b { position: absolute; top: -7px; right: -3px; display: grid; place-items: center; min-width: 25px; height: 25px; padding: 0 6px; border: 2px solid #fff; border-radius: 13px; font-size: .82rem; font-weight: 760; background: #d4202f; }
+
+.ch {
+  position: fixed; right: 20px; bottom: 20px; z-index: 60;
+  display: flex; flex-direction: column; overflow: hidden;
+  width: 392px; height: min(640px, calc(100dvh - 40px)); border-radius: 16px;
+  color: var(--ink); background: #fff; box-shadow: 0 0 0 1px rgb(14 27 44 / .1), 0 30px 70px -18px rgb(0 0 0 / .55);
+  transform-origin: 100% 100%; animation: ch-in .24s cubic-bezier(.2, .9, .3, 1);
+}
+@keyframes ch-in { from { opacity: 0; transform: translateY(18px) scale(.96); } }
+.ch button { cursor: pointer; }
+.ch :focus-visible { outline: 3px solid #4f9be0; outline-offset: 2px; }
+.ch > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 17px 10px 17px 20px; color: #fff; background: var(--ink); }
+.ch > header h2 { font-size: 1.34rem; font-weight: 750; font-stretch: 112%; letter-spacing: -.02em; line-height: 1.15; }
+.ch > header p { margin-top: 5px; font-size: .95rem; line-height: 1.35; color: #c8d5e2; }
+.ch > header button { display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin-top: -6px; border-radius: 50%; }
+.ch > header button:hover { background: rgb(255 255 255 / .14); }
+
+.ch-list { flex: 1; display: flex; flex-direction: column; gap: 9px; min-height: 0; padding: 18px 16px 20px; overflow-y: auto; overscroll-behavior: contain; background: #e9eff5; }
+.ch-row { display: grid; gap: 4px; }
+.ch-msg { width: fit-content; max-width: 84%; padding: 10px 14px; border-radius: 14px; font-size: 1rem; line-height: 1.42; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ch-msg.us { border-bottom-left-radius: 4px; background: #fff; }
+.ch-msg.me { justify-self: end; border-bottom-right-radius: 4px; color: #fff; background: var(--blue); }
+.ch-msg.going { opacity: .65; }
+.ch-msg a { text-decoration: underline; text-underline-offset: 3px; }
+.ch-msg time { float: right; margin: 5px 0 -3px 12px; font-size: .78rem; opacity: .78; }
+.ch-state { justify-self: end; font-size: .82rem; color: var(--soft); }
+.ch-state button { display: inline-flex; align-items: center; gap: 5px; font-weight: 680; color: #b3131f; text-decoration: underline; text-underline-offset: 3px; }
+.ch-day, .ch-note { justify-self: center; text-align: center; font-size: .86rem; line-height: 1.4; color: var(--soft); }
+.ch-day { padding: 6px 0; }
+.ch-note { margin-top: 6px; }
+.ch-note button { font-weight: 680; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+.ch-quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.ch-quick button { min-height: 40px; padding: 6px 14px; border: 1.5px solid #9db4ca; border-radius: 20px; font-size: .95rem; font-weight: 600; text-align: left; background: transparent; }
+.ch-quick button:hover { border-color: var(--ink); background: #fff; }
+
+/* the number is asked for on a slip torn from the same roll as the rest of the site */
+.ch-slip { margin-top: 8px; filter: drop-shadow(0 8px 12px rgb(14 27 44 / .2)); }
+.ch-slip > div {
+  --tooth: 6px;
+  display: grid; gap: 12px; padding: 18px 18px 26px; background: #fdfdfb;
+  mask:
+    linear-gradient(#000 0 0) 0 0 / 100% calc(100% - var(--tooth)) no-repeat,
+    conic-gradient(from -45deg at 50% 100%, #000 25%, transparent 0) 0 100% / calc(var(--tooth) * 2) var(--tooth) repeat-x;
+}
+.ch-slip h3 { font-size: 1.14rem; font-weight: 740; letter-spacing: -.015em; line-height: 1.2; }
+.ch-slip p { margin-top: -6px; font-size: .95rem; line-height: 1.4; color: var(--soft); }
+.ch-slip p.bad { margin: 0; color: #b3131f; }
+.ch-slip label { display: grid; gap: 5px; font-size: .9rem; font-weight: 620; }
+.ch-slip input { height: 44px; padding: 0 12px; border: 1.5px solid #9db0c3; border-radius: 8px; font-size: 1rem; font-weight: 450; background: #fff; }
+.ch-slip input[aria-invalid] { border-color: #b3131f; }
+.ch-slip-go { display: flex; gap: 6px; scroll-margin-bottom: 34px; }
+.ch-slip-go button { height: 44px; padding: 0 18px; border-radius: 8px; font-weight: 680; }
+.ch-slip-go button[type='submit'] { color: #fff; background: var(--blue); }
+.ch-slip-go button:hover { filter: brightness(1.12); text-decoration: underline; text-underline-offset: 4px; }
+
+.ch-error { padding: 10px 18px; font-size: .95rem; line-height: 1.35; color: #8e0f19; background: #fdeced; }
+.ch-write { display: flex; align-items: flex-end; gap: 8px; padding: 12px 12px 6px 14px; background: #fff; }
+/* a hidden copy of the text sizes the box, so it grows with what is typed */
+.ch-write > div { flex: 1; display: grid; min-width: 0; max-height: 132px; overflow-y: auto; border: 1.5px solid #9db0c3; border-radius: 14px; }
+.ch-write > div:focus-within { border-color: var(--blue); }
+.ch-write > div::after { content: attr(data-text) ' '; visibility: hidden; white-space: pre-wrap; }
+.ch-write textarea, .ch-write > div::after { grid-area: 1 / 1; min-width: 0; padding: 9px 13px; font: inherit; font-size: 1rem; line-height: 1.4; overflow-wrap: anywhere; }
+.ch-write textarea { overflow: hidden; resize: none; background: none; outline: none; }
+.ch-write button { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 50%; color: #fff; background: var(--blue); }
+.ch-write button:disabled { color: #6b7c8e; background: #dfe7ee; cursor: default; }
+.ch-wa { padding: 0 16px calc(12px + env(safe-area-inset-bottom, 0px)); font-size: .88rem; color: var(--soft); background: #fff; }
+.ch-wa a { font-weight: 640; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 639px) {
+  .ch { inset: 0; width: auto; height: 100dvh; border-radius: 0; }
+  .ch-open { padding: 0; width: 54px; justify-content: center; }
+  .ch-open span { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .ch { animation: none; } }

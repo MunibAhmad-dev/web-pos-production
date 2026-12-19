@@ -9,6 +9,8 @@ let link = null;
 let ctx = null;
 let timer = 0;
 let shown = '';
+let marked = false;
+let plainTitle = null;
 
 function draw(color, turn) {
   ctx.clearRect(0, 0, SIZE, SIZE);
@@ -36,6 +38,12 @@ function draw(color, turn) {
   ctx.fillStyle = `rgb(${ink})`;
   ctx.fill(new Path2D(TEETH_PATH));
   ctx.restore();
+  if (marked) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(48, 16, 16, 0, 7); ctx.fill();
+    ctx.fillStyle = '#e0202f';
+    ctx.beginPath(); ctx.arc(48, 16, 12, 0, 7); ctx.fill();
+  }
   link.href = ctx.canvas.toDataURL('image/png');
 }
 
@@ -51,7 +59,8 @@ export function turnTabIcon(color, { force = false } = {}) {
     if (!ctx) {
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = SIZE;
-      ctx = canvas.getContext('2d');
+      // kept in ordinary memory: reading it back from the graphics card stalls the 3D page
+      ctx = canvas.getContext('2d', { willReadFrequently: true });
       document.querySelectorAll('link[rel="icon"]').forEach(l => l.remove());
       link = Object.assign(document.createElement('link'), { rel: 'icon', type: 'image/png' });
       document.head.append(link);
@@ -66,4 +75,15 @@ export function turnTabIcon(color, { force = false } = {}) {
       if (t === 1) clearInterval(timer);
     }, 50);
   } catch { /* the still icon stays */ }
+}
+
+/** A red dot on the tab and "New reply" in its title, until the chat is read. */
+export function markTab(on) {
+  if (on === marked) return;
+  marked = on;
+  if (on) {
+    plainTitle = document.title;
+    document.title = 'New reply from OsaTech';
+  } else if (document.title === 'New reply from OsaTech') document.title = plainTitle;
+  turnTabIcon(shown || '#0b63b5', { force: true });
 }

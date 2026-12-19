@@ -117,7 +117,9 @@ export function createRingScene(canvas, { color = '#0f74d1', reduced = false, ex
   let last = 0;
   let onScreen = false;
 
+  let live = false; // until the graphics card has its programs; waiting for them would stall the page
   const draw = () => {
+    if (!live) return;
     ring.flex(Math.max(0, now.pitch));
     body.rotation.set(now.x, now.y, 0);
     renderer.render(scene, camera);
@@ -156,12 +158,21 @@ export function createRingScene(canvas, { color = '#0f74d1', reduced = false, ex
   io.observe(canvas);
   if (reduced) Object.assign(now, want);
 
+  let gone = false;
+  const ready = renderer.compileAsync(scene, camera).then(() => {
+    if (gone) return;
+    live = true;
+    draw();
+  });
+
   return {
+    ready,
     /** Point the ring somewhere and open it. The spring does the rest. */
     aim({ pitch = want.pitch, x = want.x, y = want.y }) { Object.assign(want, { pitch, x, y }); if (reduced) { Object.assign(now, want); draw(); } else wake(); },
     kick(v) { if (!reduced) { speed.pitch += v; wake(); } },
     still(pose) { Object.assign(now, pose); draw(); },
     dispose() {
+      gone = true;
       cancelAnimationFrame(raf);
       onScreen = false;
       ro.disconnect();

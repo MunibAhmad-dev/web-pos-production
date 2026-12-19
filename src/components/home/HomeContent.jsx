@@ -1,7 +1,8 @@
 import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import CounterStage from './CounterStage';
-import { Contact, Questions, SiteFooter, SiteNav, WhatsAppButton, usePageMeta } from './SiteParts';
+import { Contact, Questions, SiteFooter, SiteNav, usePageMeta } from './SiteParts';
+import ChatButton from '../chat/ChatButton';
 import useAddress from './useAddress';
 import { HOME, waLink } from '../../content/site';
 import './home.css';
@@ -166,7 +167,7 @@ export default function HomeContent() {
         </section>
       </main>
       <SiteFooter />
-      <WhatsAppButton />
+      <ChatButton />
     </div>
   );
 }

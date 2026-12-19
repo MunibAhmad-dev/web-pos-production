@@ -20,8 +20,11 @@ export default function LiveRing({ color }) {
       import('./ring').then(({ createRingScene }) => {
         if (gone) return;
         ring = createRingScene(el, { color, reduced });
-        setReady(true);
-        ring.kick(5);
+        return ring.ready.then(() => {
+          if (gone) return;
+          setReady(true);
+          ring.kick(5);
+        });
       }).catch(() => {});
     }, { rootMargin: '300px' });
     start.observe(el);

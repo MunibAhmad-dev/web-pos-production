@@ -1,9 +1,10 @@
 // Pieces shared by the home page and the topic pages.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Menu, MessageCircle, X } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
 import { Wordmark } from '../brand/Logo';
 import LiveRing from '../brand/LiveRing';
+import { openChat } from '../chat/store';
 import { CONTACT_EMAIL, TOPICS, WHATSAPP_SHOWN, waLink } from '../../content/site';
 
 /** Keeps the browser tab honest while moving between public pages. */
@@ -68,13 +69,13 @@ export function Contact() {
         </p>
         <div className="hp-cta">
           <Link to="/register" className="hp-btn fill">Register your store</Link>
-          <a href={waLink('Hi, I’m interested in OsaTech POS for my shop.')} target="_blank" rel="noopener noreferrer" className="hp-btn line">Chat on WhatsApp</a>
+          <button type="button" className="hp-btn line" onClick={openChat}>Send us a message</button>
         </div>
       </div>
       <div className="hp-slip">
         <Wordmark />
         <dl>
-          <div><dt>WhatsApp</dt><dd>{WHATSAPP_SHOWN}</dd></div>
+          <div><dt>WhatsApp</dt><dd><a href={waLink('Hi, I’m interested in OsaTech POS for my shop.')} target="_blank" rel="noopener noreferrer">{WHATSAPP_SHOWN}</a></dd></div>
           <div><dt>Email</dt><dd>{CONTACT_EMAIL}</dd></div>
         </dl>
         <span lang="ur" dir="rtl">شکریہ</span>
@@ -99,13 +100,5 @@ export function SiteFooter() {
       </div>
       <p>© {new Date().getFullYear()} OsaTech. Shop names and amounts shown are samples.</p>
     </footer>
-  );
-}
-
-export function WhatsAppButton() {
-  return (
-    <a href={waLink('Hi, I’m interested in OsaTech POS.')} target="_blank" rel="noopener noreferrer" aria-label="Chat with us on WhatsApp" className="hp-wa">
-      <MessageCircle size={25} fill="currentColor" aria-hidden="true" />
-    </a>
   );
 }

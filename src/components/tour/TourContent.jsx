@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import CounterStage from '../home/CounterStage';
 import useAddress from '../home/useAddress';
-import { SiteFooter, SiteNav, WhatsAppButton, usePageMeta } from '../home/SiteParts';
+import { SiteFooter, SiteNav, usePageMeta } from '../home/SiteParts';
+import ChatButton from '../chat/ChatButton';
 import { TOUR } from '../../content/site';
 import { STOPS } from './stops';
 import '../home/home.css';
@@ -94,7 +95,7 @@ export default function TourContent() {
         </CounterStage>
       </main>
       <SiteFooter />
-      <WhatsAppButton />
+      <ChatButton />
     </div>
   );
 }
