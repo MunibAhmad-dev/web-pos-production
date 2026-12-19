@@ -15,6 +15,9 @@ function paintBrowser(color) {
   if (tag && tag.content !== color) tag.content = color;
 }
 
+const loadCounter = () => import('./scene').then(m => m.createCounterScene);
+const POSTERS = { wide: '/home/counter-wide.webp', narrow: '/home/counter-narrow.webp' };
+
 /**
  * Pins the 3D counter behind a run of chapters and turns scrolling into the scene's progress.
  * Each chapter is { id, bg, ink, hold, body, right }: backdrop colour, text colour, how many
@@ -22,8 +25,12 @@ function paintBrowser(color) {
  *
  * The words are ordinary HTML. Without WebGL (or before it loads) the visitor still gets
  * every chapter on its own colour, with a still picture of that stop (`still`).
+ *
+ * The shop tour reuses it with another scene: `load` fetches that scene's create function,
+ * `onChapter` hears which chapter is on screen, `onPick` which object was clicked, and
+ * `children` are laid over the stage.
  */
-export default function CounterStage({ chapters, rootRef }) {
+export default function CounterStage({ chapters, rootRef, load = loadCounter, posters = POSTERS, onChapter, onPick, children }) {
   const stageRef = useRef(null);
   const canvasRef = useRef(null);
   const [state, setState] = useState('loading'); // loading | ready | failed
@@ -53,6 +60,7 @@ export default function CounterStage({ chapters, rootRef }) {
 
       const from = chapters[index];
       const to = chapters[Math.min(index + 1, chapters.length - 1)];
+      onChapter?.(travel > 0.5 ? index + 1 : index);
       // the poster only stands in for the first chapter
       if (travel > 0 || index > 0) root.dataset.left = 'yes';
       else root.dataset.left = 'no';
@@ -74,14 +82,31 @@ export default function CounterStage({ chapters, rootRef }) {
       if (reduced) scene?.setProgress(index + (travel > 0.5 ? 1.45 : 0.45));
       else scene?.setProgress(index + hold / 2 + travel / 2);
     };
+
+    /* objects that can be clicked: the canvas lies under the words, so listen on the stage */
+    const pick = (e) => (scene && !e.target.closest('a, button') ? scene.pick(e.clientX, e.clientY) : -1);
+    const over = (e) => {
+      if (!scene || e.pointerType === 'touch') return;
+      const hit = pick(e);
+      scene.point(hit);
+      stage.style.cursor = hit < 0 ? '' : 'pointer';
+    };
+    const click = (e) => {
+      const hit = pick(e);
+      if (hit >= 0) onPick(hit);
+    };
+    if (onPick) {
+      stage.addEventListener('pointermove', over);
+      stage.addEventListener('click', click);
+    }
     const queue = () => { if (!raf) raf = requestAnimationFrame(update); };
 
     update();
     window.addEventListener('scroll', queue, { passive: true });
     window.addEventListener('resize', queue);
 
-    import('./scene')
-      .then(({ createCounterScene }) => gone ? null : createCounterScene(canvasRef.current, {
+    load()
+      .then((create) => gone ? null : create(canvasRef.current, {
         reduced,
         onReady: () => { if (!gone) setState('ready'); },
       }))
@@ -102,19 +127,22 @@ export default function CounterStage({ chapters, rootRef }) {
       cancelAnimationFrame(raf);
       window.removeEventListener('scroll', queue);
       window.removeEventListener('resize', queue);
+      stage.removeEventListener('pointermove', over);
+      stage.removeEventListener('click', click);
       scene?.dispose();
     };
-  }, [chapters, rootRef]);
+  }, [chapters, rootRef, load, onChapter, onPick]);
 
   return (
     <div ref={stageRef} className="hp-stage" data-scene={state}>
       <div className="hp-track" aria-hidden="true"><div className="hp-view">
         <picture>
-          <source media="(max-width: 899px), (max-aspect-ratio: 105/100)" srcSet="/home/counter-narrow.webp" />
-          <img className="hp-poster" src="/home/counter-wide.webp" alt="" fetchPriority="high" />
+          <source media="(max-width: 899px), (max-aspect-ratio: 105/100)" srcSet={posters.narrow} />
+          <img className="hp-poster" src={posters.wide} alt="" fetchPriority="high" />
         </picture>
         <canvas ref={canvasRef} className="hp-canvas" />
       </div></div>
+      {children && <div className="tr-track">{children}</div>}
       {chapters.map((c) => (
         <section key={c.id} id={c.id} className={`hp-chapter${c.right ? ' right' : ''}`} style={{ '--hold': c.hold }}>
           {state === 'failed' && c.still && <img className="hp-still" src={`/home/still-${c.still}.webp`} alt="" loading="lazy" />}

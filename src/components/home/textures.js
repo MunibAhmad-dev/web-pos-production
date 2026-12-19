@@ -18,7 +18,7 @@ export async function loadSceneFonts() {
   await Promise.race([wait, new Promise(r => setTimeout(r, 2500))]);
 }
 
-function surface(w, h) {
+export function surface(w, h) {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -29,7 +29,7 @@ function surface(w, h) {
   return { canvas, ctx, texture, w, h };
 }
 
-function text(ctx, str, x, y, { size = 24, weight = 500, color = INK, align = 'left', font = SANS } = {}) {
+export function text(ctx, str, x, y, { size = 24, weight = 500, color = INK, align = 'left', font = SANS } = {}) {
   ctx.font = `${weight} ${size}px ${font}`;
   ctx.fillStyle = color;
   ctx.textAlign = align;
@@ -37,7 +37,7 @@ function text(ctx, str, x, y, { size = 24, weight = 500, color = INK, align = 'l
   ctx.fillText(str, x, y);
 }
 
-function box(ctx, x, y, w, h, r, fill, stroke) {
+export function box(ctx, x, y, w, h, r, fill, stroke) {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
   if (fill) { ctx.fillStyle = fill; ctx.fill(); }

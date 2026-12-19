@@ -10,7 +10,8 @@ import { Toaster } from './components/ui/sonner';
 import LoadingScreen from './components/LoadingScreen';
 import HomePage from './pages/HomePage';
 import TopicPage from './pages/TopicPage';
-import { TOPICS } from './content/site';
+import TourContent from './components/tour/TourContent';
+import { TOPICS, TOUR } from './content/site';
 
 const loadApp = () => import('./AppRoutes');
 const AppRoutes = lazy(() => loadApp().catch((err) => {
@@ -49,6 +50,7 @@ export default function App() {
             <TooltipProvider delayDuration={200}>
               <Routes>
                 <Route path="/" element={<HomePage />} />
+                <Route path={TOUR.path} element={<TourContent />} />
                 {TOPICS.map(t => <Route key={t.slug} path={`/${t.slug}`} element={<TopicPage topic={t} />} />)}
                 <Route path="*" element={<Suspense fallback={<LoadingScreen />}><AppRoutes /></Suspense>} />
               </Routes>

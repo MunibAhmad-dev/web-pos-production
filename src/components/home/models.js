@@ -32,9 +32,9 @@ export function makeMaterials() {
   };
 }
 
-const rbox = (w, h, d, r, mat) => new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 5, r), mat);
-const cyl = (r1, r2, h, mat, seg = 48) => new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, seg), mat);
-const at = (o, x, y, z) => { o.position.set(x, y, z); return o; };
+export const rbox = (w, h, d, r, mat) => new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 5, r), mat);
+export const cyl = (r1, r2, h, mat, seg = 48) => new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, seg), mat);
+export const at = (o, x, y, z) => { o.position.set(x, y, z); return o; };
 
 /** Screens are self-lit: no tone mapping and no reflections washing the text out. */
 const screenMat = (map) => new THREE.MeshBasicMaterial({ map, toneMapped: false });

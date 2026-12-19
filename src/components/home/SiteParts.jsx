@@ -15,11 +15,11 @@ export function usePageMeta({ title, description, bg }) {
   }, [title, description, bg]);
 }
 
-const LINKS = [['/#how', 'How it works'], ['/#features', 'Features'], ['/#apps', 'Apps'], ['/#contact', 'Contact']];
+const LINKS = [['/#how', 'How it works'], ['/#features', 'Features'], ['/#apps', 'Apps'], ['/shop-tour', 'Tour'], ['/#contact', 'Contact']];
 
 export function SiteNav({ home = false }) {
   const [menu, setMenu] = useState(false);
-  const links = LINKS.map(([href, label]) => [home ? href.slice(1) : href, label]);
+  const links = LINKS.map(([href, label]) => [home && href.startsWith('/#') ? href.slice(1) : href, label]);
   return (
     <header className="hp-nav">
       <nav aria-label="Main">
@@ -92,6 +92,7 @@ export function SiteFooter() {
           {TOPICS.map(t => <Link key={t.slug} to={`/${t.slug}`}>{t.name}</Link>)}
         </nav>
         <nav aria-label="Account">
+          <Link to="/shop-tour">Shop tour</Link>
           <Link to="/register">Register</Link>
           <Link to="/login">Sign in</Link>
         </nav>

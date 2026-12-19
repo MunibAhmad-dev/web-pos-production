@@ -38,6 +38,13 @@ export const HOME = {
   ],
 };
 
+export const TOUR = {
+  path: '/shop-tour',
+  bg: '#12805a',
+  title: 'Shop tour: every part of OsaTech POS on one 3D map',
+  description: 'Roll through OsaTech POS in 3D: dashboard, sales, customers, vendors, inventory, expenses, loans, accounts and settings, and what each one does for your shop.',
+};
+
 /* One page per thing shop owners search for. `still` is a picture of that stop in the 3D scene. */
 export const TOPICS = [
   {

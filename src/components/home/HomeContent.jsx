@@ -5,6 +5,7 @@ import { Contact, Questions, SiteFooter, SiteNav, WhatsAppButton, usePageMeta } 
 import useAddress from './useAddress';
 import { HOME, waLink } from '../../content/site';
 import './home.css';
+import '../tour/tour.css';
 
 const WHITE = '#ffffff';
 const INK = '#0e1b2c';
@@ -99,12 +100,12 @@ const MORE = [
   ['Cash, bank and daily close', 'Every sale, expense and payment lands in the right account. Close the day with a one-page report.'],
   ['Staff and payroll', 'Salaries, advances and attendance, worked out at the end of the month.'],
   ['Partners', 'Each partner’s share of the profit, and what they have already drawn.'],
-  ['The printer you already own', 'Works with 58 mm and 80 mm thermal printers, A4 printers and barcode scanners.'],
+  ['The printer you already own', 'Works with 80 mm thermal printers, A4 printers and barcode scanners.'],
 ];
 
 const PLACES = [
   ...CHAPTERS,
-  ...['features', 'apps', 'questions', 'contact'].map(id => ({ id, bg: CHAPTERS[0].bg })),
+  ...['features', 'apps', 'questions', 'contact', 'tour'].map(id => ({ id, bg: CHAPTERS[0].bg })),
 ];
 
 export default function HomeContent() {
@@ -154,6 +155,15 @@ export default function HomeContent() {
 
         <Questions title="Questions shop owners ask" items={HOME.faq} />
         <Contact />
+
+        <section id="tour" className="hp-band hp-map">
+          <div>
+            <h2>See the whole shop on one map</h2>
+            <p>The dashboard, the till, the khata, the cash box: nine stops along a receipt that turned into a road.</p>
+            <Link to="/shop-tour" className="hp-btn">Take the 3D tour</Link>
+          </div>
+          <Link to="/shop-tour" tabIndex={-1} aria-hidden="true"><img src="/home/still-tour.webp" alt="" width="1600" height="1100" loading="lazy" /></Link>
+        </section>
       </main>
       <SiteFooter />
       <WhatsAppButton />

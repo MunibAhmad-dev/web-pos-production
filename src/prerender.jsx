@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom';
 import HomeContent from './components/home/HomeContent';
 import TopicPage from './pages/TopicPage';
-import { CONTACT_EMAIL, HOME, SITE, TOPICS, WHATSAPP_NUMBER } from './content/site';
+import TourContent from './components/tour/TourContent';
+import { CONTACT_EMAIL, HOME, SITE, TOPICS, TOUR, WHATSAPP_NUMBER } from './content/site';
 
 const html = (path, page) => renderToStaticMarkup(<StaticRouter location={path}>{page}</StaticRouter>);
 
@@ -41,6 +42,10 @@ export const pages = () => [
       itemListElement: [{ '@type': 'ListItem', position: 1, name: 'OsaTech', item: `${SITE}/` }, { '@type': 'ListItem', position: 2, name: topic.name, item: `${SITE}/${topic.slug}` }],
     }, questions(topic.faq)),
   })),
+  {
+    ...TOUR, image: '/og/shop-tour.jpg', body: html(TOUR.path, <TourContent />),
+    data: graph(org, software, { '@type': 'WebPage', name: TOUR.title, url: SITE + TOUR.path, description: TOUR.description, about: { '@id': `${SITE}/#pos` } }),
+  },
   // People search for these two by name; their forms are drawn by the app.
   { path: '/login', title: 'Sign in to your shop | OsaTech POS', description: 'Sign in to OsaTech POS with your shop’s mobile number to see today’s sales, khata, stock and profit.', bg: '#cfe3f5', image: '/og/home.jpg', body: '' },
   { path: '/register', title: 'Register your store | OsaTech POS', description: 'Open an OsaTech POS account for your shop. It takes about a minute, and we help you set up products, stock and khata balances.', bg: '#0b63b5', image: '/og/home.jpg', body: '' },
