@@ -18,10 +18,7 @@ import CustomersPage from './pages/customers/CustomersPage';
 import CustomerDetailPage from './pages/customers/CustomerDetailPage';
 import RouteBookPage from './pages/customers/RouteBookPage';
 import PaymentRemindersPage from './pages/customers/PaymentRemindersPage';
-import VendorsPage from './pages/vendors/VendorsPage';
 import EmployeesPage from './pages/employees/EmployeesPage';
-import PurchasesPage from './pages/purchases/PurchasesPage';
-import ReturnsPage from './pages/returns/ReturnsPage';
 import WarrantyPage from './pages/warranty/WarrantyPage';
 import AccountsPage from './pages/accounts/AccountsPage';
 import ExpensesPage from './pages/finance/ExpensesPage';
@@ -54,6 +51,12 @@ import ManufacturingExpenses from './pages/manufacturing/ManufacturingExpenses';
 import ManufacturingSettings from './pages/manufacturing/ManufacturingSettings';
 import ManufacturingAbout from './pages/manufacturing/ManufacturingAbout';
 import ManufacturingLicense from './pages/manufacturing/ManufacturingLicense';
+// The desktop app's own screens, running on this app's records
+import DesktopPage from './desktop/DesktopPage';
+import Vendors from './desktop/pages/Vendors';
+import VendorReports from './desktop/pages/VendorReports';
+import Purchases from './desktop/pages/Purchases';
+import Returns from './desktop/pages/Returns';
 import NotFound from './pages/NotFound';
 
 /**
@@ -109,10 +112,10 @@ export default function AppRoutes() {
         {/* Inventory is a view of Products */}
         <Route path="/inventory" element={<Navigate to="/products?view=inventory" replace />} />
         <Route path="/godown" element={<GodownPage />} />
-        <Route path="/vendors" element={<VendorsPage />} />
-        <Route path="/vendors/:id" element={<VendorsPage />} />
-        <Route path="/purchases" element={<PurchasesPage />} />
-        <Route path="/returns" element={<ReturnsPage />} />
+        <Route path="/vendors" element={<DesktopPage fill><Vendors /></DesktopPage>} />
+        <Route path="/vendors/:id" element={<DesktopPage fill><Vendors /></DesktopPage>} />
+        <Route path="/purchases" element={<DesktopPage><Purchases /></DesktopPage>} />
+        <Route path="/returns" element={<DesktopPage><Returns /></DesktopPage>} />
         <Route path="/warranty" element={<WarrantyPage />} />
         <Route path="/customers" element={<CustomersPage />} />
         <Route path="/customers/:id" element={<CustomerDetailPage />} />
@@ -134,7 +137,7 @@ export default function AppRoutes() {
         <Route path="/fbr" element={<FbrInvoicingPage />} />
         <Route path="/invoices" element={<InvoicesPage />} />
         <Route path="/register-history" element={<Navigate to="/cash-register?tab=history" replace />} />
-        <Route path="/vendor-reports" element={<Navigate to="/vendors?view=reports" replace />} />
+        <Route path="/vendor-reports" element={<DesktopPage><VendorReports /></DesktopPage>} />
         <Route path="/repairs" element={<RepairsPage />} />
         <Route path="/about" element={<AboutPage />} />
         <Route path="/activity" element={<ActivityPage />} />

@@ -124,7 +124,7 @@ export default function BillDialog({ row: r, open, onClose, onPrev, onNext, on, 
           )}
           {cancelled && <p className="mt-5 rounded-[18px] bg-muted/60 px-4 py-3.5 text-[13px] text-muted-foreground">This bill was cancelled. Its stock went back and it doesn’t count in sales.</p>}
           {sale && r.customer && open && <OwesInAll customer={r.customer} />}
-          {sale && !cancelled && locked && <p className="mt-4 flex items-center gap-2 text-[12.5px] text-muted-foreground"><Lock size={13} className="shrink-0" aria-hidden="true" /> Items came back on this bill, so it can’t be edited any more.</p>}
+          {!cancelled && locked && <p className="mt-4 flex items-center gap-2 text-[12.5px] text-muted-foreground"><Lock size={13} className="shrink-0" aria-hidden="true" /> {sale ? 'Items came back on this bill, so it can’t be edited any more.' : 'Items from this purchase went back, so it can’t be edited any more.'}</p>}
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-border/70 px-4 py-3 sm:px-5">
@@ -139,7 +139,10 @@ export default function BillDialog({ row: r, open, onClose, onPrev, onNext, on, 
               <button type="button" onClick={() => on.pdf(r)} className={cn(quiet, 'border border-border hover:bg-muted')}><FileDown size={16} /> PDF</button>
               <button type="button" onClick={() => on.print(r)} className={cn(quiet, 'flex-1 bg-gradient-to-br from-sky-500 to-blue-600 px-5 font-semibold text-white shadow-[0_12px_24px_-14px_rgba(37,99,235,0.9)] hover:brightness-[1.07] sm:flex-none')}><Printer size={16} /> Print</button>
             </div>
-          </> : <Link to="/purchases" className={cn(quiet, 'ml-auto border border-border hover:bg-muted')}><ExternalLink size={16} /> Open in Purchases</Link>}
+          </> : <>
+            {!cancelled && <button type="button" onClick={() => on.editPurchase(r)} disabled={locked || !r.lines.length} className={cn(quiet, 'hover:bg-muted')}><PencilLine size={16} /> Edit items</button>}
+            <Link to="/purchases" className={cn(quiet, 'ml-auto border border-border hover:bg-muted')}><ExternalLink size={16} /> Open in Purchases</Link>
+          </>}
         </div>
       </DialogContent>
     </Dialog>

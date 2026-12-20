@@ -50,6 +50,7 @@ const PLURAL_TO_SINGULAR = {
   vendor_khata:           'vendor_khata',
   product_batches:        'product_batch',
   activity_log:           'activity_log',
+  vendor_cheques:         'vendor_cheque',
 };
 const ENTITY_TYPES = Object.values(PLURAL_TO_SINGULAR);
 

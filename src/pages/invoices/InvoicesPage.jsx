@@ -12,6 +12,8 @@ import { useInvoiceRows } from '../../components/invoices/useInvoiceRows';
 import BillsSummary from '../../components/invoices/BillsSummary';
 import BillList from '../../components/invoices/BillList';
 import BillDialog from '../../components/invoices/BillDialog';
+import EditPurchaseModal from '../../desktop/pages/EditPurchaseModal';
+import { useDesktopApi } from '../../desktop/records';
 import { printBillList } from '../../components/invoices/printBillList';
 import { PERIODS, STATUS_FILTERS, Segments, matchesStatus, periodRange } from '../../components/invoices/parts';
 import { parseDate } from '@/lib/customerAccount';
@@ -60,6 +62,8 @@ export default function InvoicesPage() {
   const [billOpen, setBillOpen] = useState(false);
   const [returning, setReturning] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [editingPurchase, setEditingPurchase] = useState(null);
+  useDesktopApi();
   const [cancelling, setCancelling] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -107,7 +111,7 @@ export default function InvoicesPage() {
     print: (r) => printInvoice(invoiceData(r)),
     pdf: async (r) => { try { await downloadInvoicePdf(invoiceData(r)); } catch { showToast('Could not create the PDF', 'error'); } },
     whatsapp: (r) => window.open(buildWhatsAppLink(invoiceData(r)), '_blank', 'noopener,noreferrer'),
-    giveBack: setReturning, edit: setEditing, cancel: setCancelling,
+    giveBack: setReturning, edit: setEditing, editPurchase: setEditingPurchase, cancel: setCancelling,
   };
 
   const printList = () => printBillList(filtered, {
@@ -163,12 +167,14 @@ export default function InvoicesPage() {
       </section>
 
       {/* The bill steps aside while one of its actions is open, then comes back with the new figures */}
-      <BillDialog row={selected} open={billOpen && !!selected && !returning && !editing && !cancelling} onClose={() => setBillOpen(false)} busy={busy} on={on}
+      <BillDialog row={selected} open={billOpen && !!selected && !returning && !editing && !editingPurchase && !cancelling} onClose={() => setBillOpen(false)} busy={busy} on={on}
         onPrev={at > 0 ? () => setSelectedKey(filtered[at - 1].key) : undefined}
         onNext={at >= 0 && at < filtered.length - 1 ? () => setSelectedKey(filtered[at + 1].key) : undefined} />
       {returning && <ReturnDialog row={returning} onClose={() => setReturning(null)} />}
       <EditSaleModal open={!!editing} onClose={() => setEditing(null)} sale={editing?.raw} items={editing?.lines || []} products={list('product')} paid={editing?.customer ? editing.paid : 0}
         customerName={editing?.customer?.name} onSave={(payload) => saveEdit(editing, payload)} />
+      {editingPurchase && <EditPurchaseModal key={editingPurchase.key} onClose={() => setEditingPurchase(null)} onSaved={() => setEditingPurchase(null)}
+        purchase={{ id: num(editingPurchase.id), discount: editingPurchase.raw.discount, transport_charges: editingPurchase.raw.transport_charges, date_created: editingPurchase.date, bill_no: editingPurchase.raw.bill_no }} />}
       <CancelSaleDialog row={cancelling} onClose={() => setCancelling(null)} onConfirm={doCancel} />
     </div>
   );

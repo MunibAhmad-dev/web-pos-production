@@ -58,7 +58,7 @@ export default function Layout() {
     }
   });
   const location = useLocation();
-  const title = location.pathname === '/sales' ? 'New sale' : titleMap[location.pathname] || titleMap[`/${location.pathname.split('/')[1]}`] || 'Dashboard';
+  const title = location.pathname === '/sales' ? 'New sale' : location.pathname === '/vendor-reports' ? 'Vendor reports' : titleMap[location.pathname] || titleMap[`/${location.pathname.split('/')[1]}`] || 'Dashboard';
 
   // Close mobile sidebar whenever the route changes
   useEffect(() => {

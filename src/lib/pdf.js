@@ -64,3 +64,17 @@ async function draw(html, { selector, roll, landscape } = {}) {
 
 export const pdfBlob = async (html, options) => (await draw(html, options)).output('blob');
 export const savePdf = async (html, filename, options) => (await draw(html, options)).save(filename, { returnPromise: true });
+/** The whole paper as one picture, for sending on WhatsApp. */
+export async function saveImage(html, filename) {
+  const { default: html2canvas } = await import('html2canvas');
+  const frame = document.createElement('iframe'); frame.setAttribute('aria-hidden', 'true'); frame.tabIndex = -1;
+  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;';
+  document.body.appendChild(frame);
+  try {
+    const doc = frame.contentDocument; doc.open(); doc.write(html); doc.close();
+    doc.head.insertAdjacentHTML('beforeend', '<style>html{padding:0!important;background:#fff!important}body{margin:0!important}</style>');
+    await Promise.all([doc.fonts?.ready, ...[...doc.images].map((img) => img.decode().catch(() => {}))]);
+    const canvas = await html2canvas(doc.body, { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff', windowWidth: 794, height: doc.body.scrollHeight });
+    const a = document.createElement('a'); a.download = filename; a.href = canvas.toDataURL('image/png'); a.click();
+  } finally { frame.remove(); }
+}

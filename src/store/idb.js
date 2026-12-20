@@ -13,7 +13,7 @@
  */
 
 const DB_NAME    = 'osatech_pos';
-export const DB_VERSION = 6; // 5: adds settings + product_batch stores · 6: activity_log
+export const DB_VERSION = 7; // 5: adds settings + product_batch stores · 6: activity_log · 7: vendor_cheque
 
 export const WINDOW_DAYS = 60;
 
@@ -47,6 +47,7 @@ export const ALL_IDB_TYPES = [
   'product_batch',
   // Who did what (desktop + web) — the Activity page.
   'activity_log',
+  'vendor_cheque',
 ];
 
 // ── DB lifecycle ──────────────────────────────────────────────────────────────
