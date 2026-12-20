@@ -235,7 +235,7 @@
 .hp-foot-links nav { display: flex; flex-wrap: wrap; gap: 12px 28px; }
 .hp-foot > p { margin-top: 26px; font-size: .98rem; }
 
-.hp-slip a { text-decoration: underline; text-decoration-color: #8fa3b7; text-underline-offset: 4px; }
+.hp-slip a, .hp-foot > p a { text-decoration: underline; text-decoration-color: #8fa3b7; text-underline-offset: 4px; }
 .hp-slip a:hover { text-decoration-color: currentColor; }
 
 @media (min-width: 900px) {

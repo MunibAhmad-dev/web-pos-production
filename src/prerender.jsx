@@ -5,13 +5,14 @@ import { StaticRouter } from 'react-router-dom';
 import HomeContent from './components/home/HomeContent';
 import TopicPage from './pages/TopicPage';
 import TourContent from './components/tour/TourContent';
-import { CONTACT_EMAIL, HOME, SITE, TOPICS, TOUR, WHATSAPP_NUMBER } from './content/site';
+import { CONTACT_EMAIL, HOME, OWNER, SITE, TOPICS, TOUR, WHATSAPP_NUMBER } from './content/site';
 
 const html = (path, page) => renderToStaticMarkup(<StaticRouter location={path}>{page}</StaticRouter>);
 
 const org = {
   '@type': 'Organization', '@id': `${SITE}/#org`, name: 'OsaTech', url: `${SITE}/`, logo: `${SITE}/icon-512.png`,
   contactPoint: { '@type': 'ContactPoint', contactType: 'sales', telephone: `+${WHATSAPP_NUMBER}`, email: CONTACT_EMAIL, areaServed: 'PK' },
+  founder: { '@type': 'Person', name: OWNER.name, url: OWNER.url, jobTitle: 'Full-stack engineer' },
 };
 const software = {
   '@type': 'SoftwareApplication', '@id': `${SITE}/#pos`, name: 'OsaTech POS', url: `${SITE}/`,

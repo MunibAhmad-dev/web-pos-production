@@ -4,6 +4,7 @@ export const SITE = 'https://osatech.cloud';
 export const WHATSAPP_NUMBER = '923298748232';
 export const WHATSAPP_SHOWN = '+92 329 8748232';
 export const CONTACT_EMAIL = 'munibahmad4735@gmail.com';
+export const OWNER = { name: 'Munib Ahmad', url: 'https://munibahmadvfx.vercel.app/', shown: 'munibahmadvfx.vercel.app' };
 export const waLink = (msg) => `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(msg)}`;
 
 export const HOME = {

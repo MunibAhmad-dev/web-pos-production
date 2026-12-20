@@ -5,7 +5,7 @@ import { Menu, X } from 'lucide-react';
 import { Wordmark } from '../brand/Logo';
 import LiveRing from '../brand/LiveRing';
 import { openChat } from '../chat/store';
-import { CONTACT_EMAIL, TOPICS, WHATSAPP_SHOWN, waLink } from '../../content/site';
+import { CONTACT_EMAIL, OWNER, TOPICS, WHATSAPP_SHOWN, waLink } from '../../content/site';
 
 /** Keeps the browser tab honest while moving between public pages. */
 export function usePageMeta({ title, description, bg }) {
@@ -77,6 +77,7 @@ export function Contact() {
         <dl>
           <div><dt>WhatsApp</dt><dd><a href={waLink('Hi, I’m interested in OsaTech POS for my shop.')} target="_blank" rel="noopener noreferrer">{WHATSAPP_SHOWN}</a></dd></div>
           <div><dt>Email</dt><dd>{CONTACT_EMAIL}</dd></div>
+          <div><dt>Owner, {OWNER.name}</dt><dd><a href={OWNER.url} target="_blank" rel="noopener">{OWNER.shown}</a></dd></div>
         </dl>
         <span lang="ur" dir="rtl">شکریہ</span>
       </div>
@@ -98,7 +99,7 @@ export function SiteFooter() {
           <Link to="/login">Sign in</Link>
         </nav>
       </div>
-      <p>© {new Date().getFullYear()} OsaTech. Shop names and amounts shown are samples.</p>
+      <p>© {new Date().getFullYear()} OsaTech. Shop names and amounts shown are samples. Designed and built by <a href={OWNER.url} target="_blank" rel="noopener">{OWNER.name}</a>.</p>
     </footer>
   );
 }
