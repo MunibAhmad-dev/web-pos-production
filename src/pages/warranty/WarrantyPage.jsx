@@ -662,7 +662,7 @@ export default function WarrantyPage() {
         c.customer_phone?.includes(q)
       );
     }
-    return arr.sort((a, b) => new Date(b.date_created || 0) - new Date(a.date_created || 0));
+    return [...arr].sort((a, b) => new Date(b.date_created || 0) - new Date(a.date_created || 0));
   }, [allClaims, tab, search]);
 
   const visible = filtered.slice(0, pageSize);

@@ -136,7 +136,7 @@ export default function GodownPage() {
       const q = search.toLowerCase();
       rows = rows.filter(r => r.item_name?.toLowerCase().includes(q) || r.notes?.toLowerCase().includes(q));
     }
-    return rows.sort((a, b) => (b.date_created || '').localeCompare(a.date_created || ''));
+    return [...rows].sort((a, b) => (b.date_created || '').localeCompare(a.date_created || ''));
   }, [entries, typeFilter, search]);
 
   const stockMap = useMemo(() => {

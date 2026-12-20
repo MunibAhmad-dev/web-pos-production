@@ -54,17 +54,17 @@ export default function ReceiptModal({ open, onClose, sale, businessName }) {
   const waLink = buildWhatsAppLink(data);
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto flex min-h-full items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
-      <div className="w-full max-w-sm flex flex-col max-h-[90vh] rounded-2xl border border-border bg-card shadow-2xl">
+    <div className="fixed inset-0 z-50 overflow-y-auto flex min-h-full items-center justify-center bg-black/45 p-4 backdrop-blur-[3px] animate-in fade-in duration-200">
+      <div className="w-full max-w-sm flex flex-col max-h-[90vh] overflow-hidden rounded-[26px] border border-border/60 bg-card shadow-2xl animate-in zoom-in-95 duration-200 motion-reduce:animate-none">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-emerald-500/15 flex items-center justify-center">
+            <div className="flex h-9 w-9 items-center justify-center rounded-[12px] bg-emerald-500/12">
               <CheckCircle size={18} className="text-emerald-500" />
             </div>
-            <h2 className="text-lg font-bold">Sale Complete!</h2>
+            <h2 className="text-[16px] font-semibold tracking-tight">Sale complete</h2>
           </div>
-          <button onClick={onClose} className="h-8 w-8 -mr-2 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted">
+          <button onClick={onClose} aria-label="Close" className="-mr-2 flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted">
             <X size={18} />
           </button>
         </div>
@@ -138,8 +138,8 @@ export default function ReceiptModal({ open, onClose, sale, businessName }) {
                   >
                     <Printer size={14} />
                     <div>
-                      <div>Direct Print</div>
-                      <div className="text-xs text-muted-foreground font-normal">Opens print dialog — pick your thermal printer</div>
+                      <div>Print now</div>
+                      <div className="text-xs text-muted-foreground font-normal">Choose your receipt printer in the next window</div>
                     </div>
                   </button>
                   <div className="border-t border-border" />
@@ -149,8 +149,8 @@ export default function ReceiptModal({ open, onClose, sale, businessName }) {
                   >
                     <Monitor size={14} />
                     <div>
-                      <div>Open in Browser Tab</div>
-                      <div className="text-xs text-muted-foreground font-normal">View full invoice, then print from there</div>
+                      <div>Open in a new tab</div>
+                      <div className="text-xs text-muted-foreground font-normal">See the full invoice, then print it there</div>
                     </div>
                   </button>
                 </div>
@@ -171,10 +171,7 @@ export default function ReceiptModal({ open, onClose, sale, businessName }) {
               </Button>
             )}
           </div>
-          <p className="text-[10px] text-center text-muted-foreground">
-            Tip: in the print dialog choose <strong>Save as PDF</strong> to download, or select your thermal/A4 printer directly.
-          </p>
-        </div>
+                  </div>
       </div>
     </div>
   );

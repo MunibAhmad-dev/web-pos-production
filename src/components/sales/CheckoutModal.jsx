@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { FileCheck, Banknote, Smartphone, BookOpen, CalendarClock, Check, Wallet, Landmark, UserPlus } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
+import { TILL } from '@/components/sales/pos/OrderPanel';
 
-const rs = (n) => 'Rs. ' + (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-PK', { maximumFractionDigits: 2 });
+const rs = (n) => 'Rs ' + (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-PK', { maximumFractionDigits: 2 });
 
 const METHODS = [
   { key: 'cash', label: 'Cash', icon: Banknote },
-  { key: 'online', label: 'Online / card', icon: Smartphone },
+  { key: 'online', label: 'Online, card', icon: Smartphone },
   { key: 'check', label: 'Cheque', icon: FileCheck },
   { key: 'credit', label: 'Udhaar', icon: BookOpen },
 ];
@@ -29,7 +30,7 @@ function quickAmounts(total) {
  * Matches the desktop checkout: cash can be over-tendered (change shown, only the bill is
  * recorded); anything left unpaid goes on the customer's udhaar and needs a customer.
  */
-export default function CheckoutModal({ open, onClose, onConfirm, total: liveTotal, itemCount: liveCount = 0, customers = [], accounts = [], onAddCustomer, initialCustomerId = '', initialMethod = 'cash' }) {
+export default function CheckoutModal({ open, onClose, onConfirm, total: liveTotal, itemCount: liveCount = 0, customers = [], balances, accounts = [], onAddCustomer, initialCustomerId = '', initialMethod = 'cash' }) {
   // Snapshot of the bill when the dialog opens — the cart is cleared as the sale completes,
   // and the closing dialog must not flash Rs. 0 / a wrong change amount.
   const [snap, setSnap] = useState({ total: liveTotal, itemCount: liveCount });
@@ -79,7 +80,7 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
   const confirm = async () => {
     setError('');
     if ((method === 'online' || method === 'check') && amount > total + 0.001) return setError(method === 'check' ? 'A cheque payment can’t be more than the bill.' : 'An online payment can’t be more than the bill.');
-    if (due > 0.01 && !customerId) return setError('Choose a customer — the unpaid part goes on their udhaar.');
+    if (due > 0.01 && !customerId) return setError('Choose a customer. The unpaid part goes on their udhaar.');
     if (paid > 0 && accounts.length && !accountId) return setError('Choose the account the money goes into.');
     setSubmitting(true);
     try {
@@ -96,19 +97,19 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && !submitting && onClose()}>
-      <DialogContent className="w-full max-w-[460px] gap-0 p-0 overflow-hidden">
-        <div className="px-6 pt-6 pb-5 bg-muted/40 border-b border-border">
-          <DialogTitle className="text-sm font-medium text-muted-foreground">Amount to collect</DialogTitle>
-          <p className="mt-1 text-[34px] leading-none font-bold tracking-tight tabular-nums text-foreground">{rs(total)}</p>
-          <DialogDescription className="mt-1.5 text-xs text-muted-foreground">{itemCount} item{itemCount === 1 ? '' : 's'}{customer ? ` · ${customer.name}` : ' · Walk-in'}</DialogDescription>
+      <DialogContent className="w-full gap-0 sm:max-w-[460px] overflow-hidden rounded-[26px] p-0 [&>[data-slot=dialog-close]]:text-white/70 [&>[data-slot=dialog-close]]:hover:bg-white/10 [&>[data-slot=dialog-close]]:hover:text-white">
+        <div className={cn('px-6 pb-6 pt-6', TILL)}>
+          <DialogTitle className="text-[13.5px] font-medium text-white/75">Amount to collect</DialogTitle>
+          <p className="mt-2 text-[40px] font-semibold leading-none tracking-[-0.035em] tabular-nums">{rs(total)}</p>
+          <DialogDescription className="mt-2.5 text-[13px] text-white/75">{itemCount} product{itemCount === 1 ? '' : 's'} for {customer ? customer.name : 'a walk-in customer'}</DialogDescription>
         </div>
 
         <div className="px-6 py-5 grid grid-cols-[minmax(0,1fr)] gap-5 max-h-[60vh] overflow-y-auto overflow-x-hidden">
           {/* Method */}
-          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Payment method">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Payment method">
             {METHODS.map(({ key, label, icon: Icon }) => (
               <button key={key} type="button" role="radio" aria-checked={method === key} onClick={() => pickMethod(key)}
-                className={cn('rounded-xl border px-2 py-3 flex flex-col items-center gap-1.5 text-[13px] font-medium transition-all',
+                className={cn('flex flex-col items-center gap-1.5 whitespace-nowrap rounded-[14px] border px-1 py-3 text-[12.5px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
                   method === key ? 'border-primary bg-primary/[0.07] text-foreground ring-1 ring-primary/40' : 'border-border text-muted-foreground hover:text-foreground hover:bg-muted/50')}>
                 <Icon size={18} className={method === key ? 'text-primary' : ''} />
                 {label}
@@ -121,21 +122,21 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
             <div>
               <label htmlFor="received" className="text-sm font-medium text-foreground">{method === 'cash' ? 'Cash received' : 'Amount paid'}</label>
               <div className="relative mt-1.5">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">Rs.</span>
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-[15px] text-muted-foreground">Rs</span>
                 <input id="received" autoFocus inputMode="decimal" value={received}
                   onFocus={(e) => e.target.select()}
                   onChange={(e) => setReceived(e.target.value.replace(/[^0-9.]/g, ''))}
                   onKeyDown={(e) => { if (e.key === 'Enter') confirm(); }}
-                  className="w-full h-12 rounded-xl border border-border bg-background pl-11 pr-3 text-lg font-semibold tabular-nums outline-none focus:ring-[3px] focus:ring-primary/20 focus:border-primary" />
+                  className="w-full h-14 rounded-[14px] border border-border bg-background pl-11 pr-4 text-[22px] font-semibold tracking-tight tabular-nums outline-none focus:ring-[3px] focus:ring-primary/20 focus:border-primary" />
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <button type="button" onClick={() => setReceived(String(total))}
-                  className={cn('h-8 px-3 rounded-lg border text-xs font-medium transition-colors', Math.abs(amount - total) < 0.005 ? 'border-primary text-primary bg-primary/5' : 'border-border text-muted-foreground hover:text-foreground')}>
+                  className={cn('h-9 rounded-full border px-4 text-[13px] font-medium transition-colors', Math.abs(amount - total) < 0.005 ? 'border-primary text-primary bg-primary/5' : 'border-border text-muted-foreground hover:text-foreground')}>
                   Exact
                 </button>
                 {method === 'cash' && quick.map((v) => (
                   <button key={v} type="button" onClick={() => setReceived(String(v))}
-                    className={cn('h-8 px-3 rounded-lg border text-xs font-medium tabular-nums transition-colors', amount === v ? 'border-primary text-primary bg-primary/5' : 'border-border text-muted-foreground hover:text-foreground')}>
+                    className={cn('h-9 rounded-full border px-4 text-[13px] font-medium tabular-nums transition-colors', amount === v ? 'border-primary text-primary bg-primary/5' : 'border-border text-muted-foreground hover:text-foreground')}>
                     {v.toLocaleString('en-PK')}
                   </button>
                 ))}
@@ -145,13 +146,13 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
 
           {/* Result */}
           {change > 0.004 && (
-            <div className="flex items-center justify-between rounded-xl bg-emerald-500/[0.08] border border-emerald-500/25 px-4 py-3">
+            <div className="flex items-center justify-between rounded-[14px] bg-emerald-500/[0.08] border border-emerald-500/25 px-4 py-3">
               <span className="text-sm font-medium text-emerald-800 dark:text-emerald-300">Give back</span>
               <span className="text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-300">{rs(change)}</span>
             </div>
           )}
           {due > 0.01 && (
-            <div className="rounded-xl bg-amber-500/[0.08] border border-amber-500/25 px-4 py-3 grid grid-cols-[minmax(0,1fr)] gap-3">
+            <div className="rounded-[14px] bg-amber-500/[0.08] border border-amber-500/25 px-4 py-3 grid grid-cols-[minmax(0,1fr)] gap-3">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium text-amber-900 dark:text-amber-300">{method === 'credit' ? 'Full amount on udhaar' : 'Left on udhaar'}</span>
                 <span className="text-xl font-bold tabular-nums text-amber-800 dark:text-amber-300">{rs(due)}</span>
@@ -167,7 +168,7 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
               </div>
               {customer && (
                 <p className="text-xs text-amber-900/80 dark:text-amber-300/80">
-                  New balance: <span className="font-semibold tabular-nums">{rs((Number(customer.outstanding_balance) || 0) + due)}</span>
+                  New balance: <span className="font-semibold tabular-nums">{rs((balances?.get(String(customer.id)) ?? (Number(customer.outstanding_balance) || 0)) + due)}</span>
                 </p>
               )}
               <label className="flex items-center gap-2 text-xs text-amber-900/80 dark:text-amber-300/80">
@@ -188,7 +189,7 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
                   const on = String(a.id) === String(accountId);
                   return (
                     <button key={a.id} type="button" onClick={() => setAccountId(String(a.id))}
-                      className={cn('flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors',
+                      className={cn('flex items-center gap-3 rounded-[12px] border px-3.5 py-2.5 text-left text-sm transition-colors',
                         on ? 'border-primary/60 bg-primary/[0.05]' : 'border-border hover:bg-muted/50')}>
                       <Icon size={15} className={a.type === 'bank' ? 'text-sky-600' : 'text-emerald-600'} />
                       <span className="flex-1 truncate text-foreground">{a.name}</span>
@@ -205,9 +206,9 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
 
         <div className="flex gap-2 px-6 py-4 border-t border-border bg-card">
           <button type="button" onClick={onClose} disabled={submitting}
-            className="h-11 px-4 rounded-xl text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted">Back</button>
+            className="h-12 rounded-[14px] px-5 text-[14px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted">Back</button>
           <button type="button" onClick={confirm} disabled={submitting}
-            className="flex-1 h-11 rounded-xl bg-primary text-primary-foreground text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60">
+            className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-[14px] bg-gradient-to-br from-sky-500 to-blue-600 text-[15px] font-semibold text-white shadow-[0_12px_24px_-14px_rgba(37,99,235,0.9)] transition-[filter] hover:brightness-[1.07] disabled:opacity-60">
             {submitting ? 'Saving…' : <><Check size={16} /> Complete sale</>}
           </button>
         </div>

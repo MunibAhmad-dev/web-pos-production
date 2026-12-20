@@ -3,7 +3,6 @@ import {
   ShoppingCart,
   History,
   Package,
-  Boxes,
   Truck,
   ClipboardList,
   Undo2,
@@ -28,7 +27,7 @@ import {
   KeyRound,
 } from 'lucide-react';
 
-// Pages that live inside another screen (Wholesale price list → Products, Vendor reports → Vendors,
+// Pages that live inside another screen (Inventory and Wholesale price list → Products, Vendor reports → Vendors,
 // Route book and Payment reminders → Customers) are opened from there, like on the desktop.
 // Sidebar sections — same groups, order and names as the desktop app so staff who use both
 // find things in the same place. `when` hides an item/group unless that module or setting is on
@@ -46,9 +45,8 @@ export const navGroups = [
   {
     label: 'Inventory',
     items: [
-      { to: '/products', label: 'Products', icon: Package },
-      { to: '/inventory', label: 'Inventory', icon: Boxes },
-      { to: '/vendors', label: 'Vendors', icon: Truck },
+      { to: '/products', label: 'Products', icon: Package, keywords: 'inventory stock adjust low out of stock report' },
+      { to: '/vendors', label: 'Vendors', icon: Truck, keywords: 'supplier custom bills khata vendor reports owe' },
       { to: '/purchases', label: 'Purchases / POs', icon: ClipboardList },
       { to: '/returns', label: 'Returns', icon: Undo2 },
       { to: '/warranty', label: 'Warranty Claims', icon: ShieldAlert, when: 'warranty' },

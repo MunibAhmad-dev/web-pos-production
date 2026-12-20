@@ -39,7 +39,6 @@ function LicenseBanner({ days }) {
 const titleMap = navGroups
   .flatMap((group) => group.items)
   .reduce((map, item) => ({ ...map, [item.to]: item.label }), {
-    '/sales': 'Point of Sale',
     '/route-book': 'Route Book',
     '/payment-reminders': 'Payment Reminders',
     '/godown': 'Godown',
@@ -59,7 +58,7 @@ export default function Layout() {
     }
   });
   const location = useLocation();
-  const title = titleMap[location.pathname] || 'Dashboard';
+  const title = location.pathname === '/sales' ? 'New sale' : titleMap[location.pathname] || titleMap[`/${location.pathname.split('/')[1]}`] || 'Dashboard';
 
   // Close mobile sidebar whenever the route changes
   useEffect(() => {
@@ -76,13 +75,14 @@ export default function Layout() {
       </aside>
 
       <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
-        <SheetContent side="left" className="w-[272px] p-0 sm:max-w-[272px]">
+        <SheetContent side="left" className="w-[280px] gap-0 p-0 sm:max-w-[280px]">
           <SheetTitle className="sr-only">Navigation</SheetTitle>
           <Sidebar />
         </SheetContent>
       </Sheet>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* --notice-h: room the license notice takes, for pages that fill the window (New sale) */}
+      <div className="flex min-w-0 flex-1 flex-col" style={licenseWarning ? { '--notice-h': '48px' } : undefined}>
         <Topbar
           onMenuClick={() => setSidebarOpen(true)}
           title={title}

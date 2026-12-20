@@ -13,7 +13,7 @@ import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import EditSaleModal from '../../components/sales/EditSaleModal';
 import {
-  useSaleRows, useSaleActions, ReturnDialog, CancelSaleDialog, rs, fmtDay, fmtTime, qtyFmt,
+  useSaleRows, useSaleActions, ReturnDialog, CancelSaleDialog, rs, fmtDay, fmtTime,
 } from '../../components/sales/saleActions';
 import { parseDate } from '@/lib/customerAccount';
 import { getReceiptSettings, printInvoice, downloadInvoicePdf, buildWhatsAppLink } from '../../utils/receipt';
@@ -89,7 +89,7 @@ function Detail({ r }) {
           <li key={it.id} className="flex items-center gap-3 px-4 py-2">
             <span className="min-w-0 flex-1 text-foreground">
               {it.product_name}
-              {it.returnedQty > 0 && <span className="ml-2 rounded bg-muted px-1.5 py-px text-[10px] font-semibold text-muted-foreground tabular-nums">{qtyFmt(it.returnedQty)} returned</span>}
+              {it.returnedQty > 0 && <span className="ml-2 rounded bg-muted px-1.5 py-px text-[10px] font-semibold text-muted-foreground tabular-nums">{it.view.returned} returned</span>}
               <span className="block sm:hidden text-xs text-muted-foreground tabular-nums">{it.view.qty} × {it.view.rate}</span>
             </span>
             <span className="hidden sm:inline text-xs text-muted-foreground tabular-nums whitespace-nowrap">{it.view.qty} × {it.view.rate}</span>

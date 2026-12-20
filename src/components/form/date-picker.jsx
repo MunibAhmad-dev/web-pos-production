@@ -34,7 +34,7 @@ export function DatePicker({ label, value, onChange, placeholder = 'Pick a date'
           }
         />
         <PopoverContent className="w-auto p-0">
-          <Calendar mode="single" selected={selected} onSelect={handleSelect} autoFocus />
+          <Calendar mode="single" defaultMonth={selected} selected={selected} onSelect={handleSelect} autoFocus />
         </PopoverContent>
       </Popover>
     </div>

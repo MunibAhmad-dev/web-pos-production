@@ -21,7 +21,7 @@ export default function CustomItemModal({ open, onClose, onAdd }) {
     <Modal
       open={open}
       onClose={onClose}
-      title="Add Custom Item"
+      title="Custom item"
       width="max-w-sm"
       footer={
         <>
@@ -29,7 +29,7 @@ export default function CustomItemModal({ open, onClose, onAdd }) {
             Cancel
           </Button>
           <Button onClick={handleAdd} disabled={!name.trim() || !price}>
-            Add to Cart
+            Add to bill
           </Button>
         </>
       }

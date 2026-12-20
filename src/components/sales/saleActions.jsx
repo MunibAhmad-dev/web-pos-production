@@ -12,10 +12,11 @@ import { useToast } from '../../context/ToastContext';
 import { isCancelled, saleStatus, buildCancelSaleEvents, buildSaleRefundTxn } from '@/lib/ledger';
 import { buildCustomerAccount, invoiceRemaining, parseDate, localStamp } from '@/lib/customerAccount';
 import { formatInvoiceId } from '../../utils/receipt';
+import { pluralWord } from './pos/lines';
 
 export const num = (v) => Number(v) || 0;
 export const r2 = (v) => Math.round(v * 100) / 100;
-export const rs = (n) => 'Rs. ' + Math.round(num(n)).toLocaleString('en-PK');
+export const rs = (n) => 'Rs ' + Math.round(num(n)).toLocaleString('en-PK');
 export const qtyFmt = (n) => num(n).toLocaleString('en-PK', { maximumFractionDigits: 3 });
 export const ts = (raw) => parseDate(raw)?.getTime() || 0;
 export const fmtDay = (raw) => { const d = parseDate(raw); return d && !isNaN(d) ? d.toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'; };
@@ -29,7 +30,7 @@ export function lineView(it, product) {
   }
   // 'box' only for real wholesale lines — desktop lines carry box_name='box' even for single pieces.
   const wholesale = num(it.carton_qty) > 0 || num(it.box_qty) > 0 || num(it.cartons) > 0 || num(it.boxes) > 0;
-  const unit = wholesale ? (it.box_name || 'box') : (product?.unit && product.unit !== 'pcs' ? product.unit : '');
+  const unit = wholesale ? pluralWord(it.box_name || 'box', q) : (product?.unit && product.unit !== 'pcs' ? product.unit : '');
   return { qty: `${qtyFmt(q)}${unit ? ` ${unit}` : ''}`, rate: rs(price), amount: q * price };
 }
 
@@ -63,7 +64,10 @@ export function useSaleRows() {
       const lump = o?.credit || 0;
       const fullyReturned = st === 'returned' || (returned > 0 && returned >= total - 0.5);
       const state = cancelled ? 'cancelled' : fullyReturned ? 'returned' : remaining <= 0.5 ? 'paid' : (p > 0 || returned > 0 || lump > 0.01) ? 'partial' : 'unpaid';
-      const lines = (items.get(k) || []).map((it) => ({ ...it, returnedQty: retQty.get(String(it.id)) || 0, view: lineView(it, prod.get(String(it.product_id))) }));
+      const lines = (items.get(k) || []).map((it) => {
+        const product = prod.get(String(it.product_id)); const returnedQty = retQty.get(String(it.id)) || 0;
+        return { ...it, returnedQty, view: { ...lineView(it, product), returned: returnedQty > 0 ? lineView({ ...it, quantity: returnedQty }, product).qty : '' } };
+      });
       const no = formatInvoiceId(s.id, s.date_created);
       return {
         kind: 'sale', key: `s${k}`, id: s.id, raw: s, no, date: s.date_created,
@@ -129,6 +133,7 @@ export function useSaleActions() {
       events.push({ entityType: 'sale_item', operation: o ? 'update' : 'create', payload: {
         ...base, id: l.saleItemId ?? undefined, sale_id: row.id, product_id: l.product_id, product_name: l.name, quantity: l.qty, price: l.price,
         purchase_price: l.purchase_price, is_custom: l.isCustom ? 1 : 0, created_at: o?.created_at || now, date_created: o?.date_created || now,
+        ...(l.wholesale || {}), // carton and box counts follow the new quantity
       } });
     }
     const products = list('product');
@@ -150,15 +155,27 @@ export function useSaleActions() {
 export function CancelSaleDialog({ row, onClose, onConfirm }) {
   return (
     <Dialog open={!!row} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-sm">
-        <DialogTitle>Cancel {row?.no}?</DialogTitle>
-        <DialogDescription>Stock goes back, payments on it are reversed and it stops counting in sales. This can’t be undone.</DialogDescription>
-        <div className="mt-2 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="h-9 px-4 rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted">Keep it</button>
-          <button type="button" onClick={onConfirm} className="h-9 px-4 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700">Cancel invoice</button>
+      <DialogContent className="gap-0 rounded-[26px] p-6 sm:max-w-[400px]">
+        <DialogTitle className="pr-8 text-[18px] font-semibold tracking-tight">Cancel {row?.no}?</DialogTitle>
+        <DialogDescription className="mt-2 text-[13.5px] leading-relaxed">The stock goes back, payments on this bill are reversed, and it stops counting in your sales. You can’t undo this.</DialogDescription>
+        {row && <p className="mt-4 flex justify-between gap-4 rounded-[14px] bg-muted/60 px-4 py-3 text-[13.5px]"><span className="truncate font-medium">{row.party}</span><span className="shrink-0 font-semibold tabular-nums">{rs(row.total)}</span></p>}
+        <div className="mt-5 flex gap-2">
+          <button type="button" onClick={onClose} className="h-11 flex-1 rounded-[14px] border border-border text-[14px] font-medium hover:bg-muted">Keep bill</button>
+          <button type="button" onClick={onConfirm} className="h-11 flex-1 rounded-[14px] bg-rose-600 text-[14px] font-semibold text-white hover:bg-rose-700">Cancel bill</button>
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Keeps what is being typed ("1.") and never goes above what can come back. */
+function ReturnQty({ label, value, max, onChange }) {
+  const [draft, setDraft] = useState(null);
+  return (
+    <input inputMode="decimal" aria-label={label} placeholder="0" value={draft ?? (value ? String(value) : '')}
+      onFocus={(e) => e.target.select()} onBlur={() => setDraft(null)}
+      onChange={(e) => { const raw = e.target.value.replace(/[^0-9.]/g, ''); const n = Math.min(max, num(raw)); setDraft(num(raw) > max ? String(max) : raw); onChange(n); }}
+      className="h-8 w-12 bg-transparent text-center text-sm font-semibold tabular-nums outline-none" />
   );
 }
 
@@ -185,7 +202,10 @@ export function ReturnDialog({ row, onClose }) {
   const refund = r2(Math.max(0, Math.min(lineTotal, row.total - row.returned)));
   const offBalance = row.customer ? r2(Math.min(row.remaining, refund)) : 0;
   const cash = r2(refund - offBalance);
-  const step = (it, d) => setQty((q) => ({ ...q, [it.id]: Math.max(0, Math.min(it.left, r2(num(q[it.id]) + d))) }));
+  // Loose goods are saved in grams but given back in kilos
+  const weighed = (it) => / kg$/.test(it.view.qty) && it.view.rate.endsWith('/kg');
+  const inUnit = (it, q) => (weighed(it) ? q / 1000 : q);
+  const step = (it, d) => setQty((q) => ({ ...q, [it.id]: Math.max(0, Math.min(it.left, r2(num(q[it.id]) + d * (weighed(it) ? 250 : 1)))) }));
 
   const submit = async () => {
     const picked = lines.filter((it) => num(qty[it.id]) > 0);
@@ -222,33 +242,32 @@ export function ReturnDialog({ row, onClose }) {
 
   return (
     <Dialog open onOpenChange={(v) => !v && !busy && onClose()}>
-      <DialogContent className="w-full max-w-[520px] gap-0 p-0 overflow-hidden">
-        <div className="px-6 pt-6 pb-4 border-b border-border">
-          <DialogTitle className="text-base font-semibold">Return items</DialogTitle>
-          <DialogDescription className="mt-0.5 text-xs">{row.no} · {row.party}</DialogDescription>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-full flex-col gap-0 overflow-hidden rounded-[26px] p-0 sm:max-w-[520px]">
+        <div className="shrink-0 border-b border-border/70 px-5 pb-4 pt-5 sm:px-6">
+          <DialogTitle className="text-[18px] font-semibold tracking-tight">Return items</DialogTitle>
+          <DialogDescription className="mt-1 text-[13px]">{row.no}, {row.party}</DialogDescription>
         </div>
-        <ul className="max-h-[46vh] overflow-y-auto divide-y divide-border/60 px-6">
+        <ul className="min-h-0 flex-1 divide-y divide-dashed divide-border overflow-y-auto px-5 sm:px-6">
           {lines.map((it) => (
             <li key={it.id} className="flex items-center gap-3 py-3">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-foreground truncate">{it.product_name}</p>
-                <p className="text-xs text-muted-foreground tabular-nums">{it.view.rate} · {it.left > 0 ? `${qtyFmt(it.left)} can come back` : 'All returned'}</p>
+                <p className="text-xs text-muted-foreground tabular-nums">{it.view.rate}, {it.left > 0 ? `${qtyFmt(inUnit(it, it.left))}${weighed(it) ? ' kg' : ''} can come back` : 'all returned'}</p>
               </div>
-              <div className={cn('inline-flex items-center rounded-lg border border-border', it.left <= 0 && 'opacity-40 pointer-events-none')}>
+              <div className={cn('inline-flex items-center rounded-full border border-border', it.left <= 0 && 'opacity-40 pointer-events-none')}>
                 <button type="button" onClick={() => step(it, -1)} className="h-8 w-8 inline-flex items-center justify-center text-muted-foreground hover:text-foreground" aria-label={`Less ${it.product_name}`}><Minus size={14} /></button>
-                <input inputMode="decimal" value={qty[it.id] ?? ''} placeholder="0" aria-label={`Return quantity for ${it.product_name}`}
-                  onChange={(e) => { const v = e.target.value.replace(/[^0-9.]/g, ''); setQty((q) => ({ ...q, [it.id]: v === '' ? '' : Math.min(it.left, num(v)) })); }}
-                  className="w-12 h-8 bg-transparent text-center text-sm font-semibold tabular-nums outline-none" />
+                <ReturnQty label={`Return quantity for ${it.product_name}`} value={qty[it.id] ? inUnit(it, num(qty[it.id])) : 0} max={inUnit(it, it.left)}
+                  onChange={(v) => setQty((q) => ({ ...q, [it.id]: weighed(it) ? Math.round(v * 1000) : v }))} />
                 <button type="button" onClick={() => step(it, 1)} className="h-8 w-8 inline-flex items-center justify-center text-muted-foreground hover:text-foreground" aria-label={`More ${it.product_name}`}><Plus size={14} /></button>
               </div>
             </li>
           ))}
         </ul>
-        <div className="px-6 py-4 border-t border-border grid gap-3">
-          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (optional) — e.g. damaged, wrong size"
-            className="h-10 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-primary/25" />
+        <div className="grid shrink-0 gap-3 border-t border-border/70 px-5 py-4 sm:px-6">
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason, if you want to note it: damaged, wrong size" aria-label="Reason"
+            className="h-11 rounded-[14px] border border-border bg-background px-3.5 text-[14px] outline-none focus:border-primary focus:ring-[3px] focus:ring-primary/15" />
           {refund > 0 && (
-            <div className="rounded-xl bg-muted/40 px-4 py-3 text-sm grid gap-1">
+            <div className="grid gap-1 rounded-[16px] bg-muted/60 px-4 py-3 text-[13.5px]">
               <div className="flex justify-between font-semibold text-foreground"><span>Return value</span><span className="tabular-nums">{rs(refund)}</span></div>
               {offBalance > 0 && <div className="flex justify-between text-muted-foreground"><span>Comes off their balance</span><span className="tabular-nums">{rs(offBalance)}</span></div>}
               {cash > 0 && <div className="flex justify-between text-muted-foreground"><span>Cash to give back</span><span className="tabular-nums">{rs(cash)}</span></div>}
@@ -256,9 +275,9 @@ export function ReturnDialog({ row, onClose }) {
             </div>
           )}
           <div className="flex gap-2">
-            <button type="button" onClick={onClose} disabled={busy} className="h-11 px-4 rounded-xl text-sm font-medium text-muted-foreground hover:bg-muted">Cancel</button>
+            <button type="button" onClick={onClose} disabled={busy} className="h-11 rounded-[14px] px-4 text-[14px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">Back</button>
             <button type="button" onClick={submit} disabled={busy || refund <= 0}
-              className="flex-1 h-11 rounded-xl bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-50">{busy ? 'Saving…' : `Save return${refund > 0 ? ` · ${rs(refund)}` : ''}`}</button>
+              className="h-11 flex-1 rounded-[14px] bg-gradient-to-br from-sky-500 to-blue-600 text-[14.5px] font-semibold text-white transition-[filter] hover:brightness-[1.07] disabled:opacity-50">{busy ? 'Saving…' : refund > 0 ? `Return ${rs(refund)}` : 'Choose what is coming back'}</button>
           </div>
         </div>
       </DialogContent>

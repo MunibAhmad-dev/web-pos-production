@@ -12,7 +12,6 @@ import PendingApproval from './pages/auth/PendingApproval';
 import Dashboard from './pages/Dashboard';
 import ProductsPage from './pages/products/ProductsPage';
 import WholesalePricelist from './pages/products/WholesalePricelist';
-import InventoryPage from './pages/inventory/InventoryPage';
 import GodownPage from './pages/inventory/GodownPage';
 import POSPage from './pages/sales/POSPage';
 import CustomersPage from './pages/customers/CustomersPage';
@@ -20,7 +19,6 @@ import CustomerDetailPage from './pages/customers/CustomerDetailPage';
 import RouteBookPage from './pages/customers/RouteBookPage';
 import PaymentRemindersPage from './pages/customers/PaymentRemindersPage';
 import VendorsPage from './pages/vendors/VendorsPage';
-import VendorDetailPage from './pages/vendors/VendorDetailPage';
 import EmployeesPage from './pages/employees/EmployeesPage';
 import PurchasesPage from './pages/purchases/PurchasesPage';
 import ReturnsPage from './pages/returns/ReturnsPage';
@@ -35,7 +33,6 @@ import BalanceSheetPage from './pages/reports/BalanceSheetPage';
 import FbrInvoicingPage from './pages/reports/FbrInvoicingPage';
 import SettingsPage from './pages/settings/SettingsPage';
 import InvoicesPage from './pages/invoices/InvoicesPage';
-import VendorReportsPage from './pages/vendors/VendorReportsPage';
 import RepairsPage from './pages/repairs/RepairsPage';
 import AboutPage from './pages/AboutPage';
 import ActivityPage from './pages/ActivityPage';
@@ -109,10 +106,11 @@ export default function AppRoutes() {
         <Route path="/sales/history" element={<Navigate to="/transactions" replace />} />
         <Route path="/products" element={<ProductsPage />} />
         <Route path="/wholesale" element={<WholesalePricelist />} />
-        <Route path="/inventory" element={<InventoryPage />} />
+        {/* Inventory is a view of Products */}
+        <Route path="/inventory" element={<Navigate to="/products?view=inventory" replace />} />
         <Route path="/godown" element={<GodownPage />} />
         <Route path="/vendors" element={<VendorsPage />} />
-        <Route path="/vendors/:id" element={<VendorDetailPage />} />
+        <Route path="/vendors/:id" element={<VendorsPage />} />
         <Route path="/purchases" element={<PurchasesPage />} />
         <Route path="/returns" element={<ReturnsPage />} />
         <Route path="/warranty" element={<WarrantyPage />} />
@@ -136,7 +134,7 @@ export default function AppRoutes() {
         <Route path="/fbr" element={<FbrInvoicingPage />} />
         <Route path="/invoices" element={<InvoicesPage />} />
         <Route path="/register-history" element={<Navigate to="/cash-register?tab=history" replace />} />
-        <Route path="/vendor-reports" element={<VendorReportsPage />} />
+        <Route path="/vendor-reports" element={<Navigate to="/vendors?view=reports" replace />} />
         <Route path="/repairs" element={<RepairsPage />} />
         <Route path="/about" element={<AboutPage />} />
         <Route path="/activity" element={<ActivityPage />} />

@@ -440,7 +440,7 @@ export function DataStoreProvider({ children }) {
     [applyLocal, logActivity]
   );
 
-  const list = useCallback((entityType) => Array.from(collections[entityType]?.values() || []), [collections]);
+  const list = useCallback((entityType) => listOf(collections[entityType]), [collections]);
   // Bill numbers for formatInvoiceId everywhere (bills made on any PC or here).
   useEffect(() => {
     for (const s of collections.sale?.values() || []) if (s?.invoice_no != null) registerInvoiceNumber(s.id, s.invoice_no);
@@ -460,6 +460,18 @@ export function DataStoreProvider({ children }) {
       {children}
     </DataStoreContext.Provider>
   );
+}
+
+/**
+ * The rows of one collection. The same array comes back until that collection changes, so a page's
+ * useMemo really is skipped while typing or opening a window. Never sort or push to it: copy it first.
+ */
+const NONE = [];
+const arrays = new WeakMap();
+function listOf(map) {
+  if (!map) return NONE;
+  if (!arrays.has(map)) arrays.set(map, Array.from(map.values()));
+  return arrays.get(map);
 }
 
 export function useDataStore() {

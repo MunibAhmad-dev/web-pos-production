@@ -48,8 +48,8 @@ export default function CommandPalette() {
           <CommandEmpty>No results found.</CommandEmpty>
           {visibleNavGroups(features).map((group) => (
             <CommandGroup key={group.label} heading={group.label}>
-              {group.items.map(({ to, label, icon: Icon }) => (
-                <CommandItem key={to} onSelect={() => run(() => navigate(to))}>
+              {group.items.map(({ to, label, icon: Icon, keywords }) => (
+                <CommandItem key={to} keywords={keywords ? keywords.split(' ') : undefined} onSelect={() => run(() => navigate(to))}>
                   <Icon />
                   {label}
                 </CommandItem>

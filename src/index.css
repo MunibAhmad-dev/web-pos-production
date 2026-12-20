@@ -4,6 +4,8 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* Small laptops: 1366x768 leaves about 640px inside the browser. */
+@custom-variant short (@media (max-height: 720px));
 
 @theme {
   /* Matches the desktop (Electron) app's font stack for visual parity. */

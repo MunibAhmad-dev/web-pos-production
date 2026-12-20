@@ -1,567 +1,291 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useTheme } from 'next-themes';
 import {
-  ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, CartesianGrid,
-} from 'recharts';
-import {
-  Plus, RefreshCw, ArrowUpRight, ArrowDownRight, Wallet, Users, Truck, Boxes, AlertTriangle,
-  ChevronRight, Receipt, HandCoins, PackagePlus,
+  BarChart3, Banknote, Boxes, CheckCircle2, HandCoins, Landmark, Package, Receipt, RefreshCw, ShoppingBag,
+  Store, TrendingDown, TrendingUp, Truck, Users, Wallet, Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { isActiveSale, vendorBalances, khataBalances, customerKhataNet } from '@/lib/ledger';
-import { computeWindow, buildSaleLookups, parseDate, dayKey } from '@/lib/salesMath';
+import { parseDate } from '@/lib/salesMath';
 import { useAuth } from '../context/AuthContext';
 import { useDataStore } from '../store/dataStore';
-import { stockLevel, countStockLevels } from '@/lib/stockLevels';
-import { useLowStockThreshold } from '../hooks/useLowStockThreshold';
+import { getIdbMeta } from '../store/idb';
+import { formatInvoiceId } from '../utils/receipt';
+import { DatePicker } from '@/components/form/date-picker';
+import { useShopNumbers, change } from '@/components/dashboard/useShopNumbers';
+import SalesPanel from '@/components/dashboard/SalesPanel';
+import ProfitPanel from '@/components/dashboard/ProfitPanel';
+import BusyHours from '@/components/dashboard/BusyHours';
+import ItemsPanel from '@/components/dashboard/ItemsPanel';
+import { Bar, Empty, OwedRow, Panel, PanelHead, Rs, Tile, TileGroup, num, plural, qtyText, rise, stockLeft } from '@/components/dashboard/parts';
 
-/* ══════════════════════════════════════════════════════════════════════════
-   Numbers follow the desktop app's dashboard exactly:
-   - revenue = active sales in the period − returns on those sales
-   - cost of goods = (qty sold − qty returned) × cost recorded on the sale line
-     (no fallback to today's product cost, no cap at the selling price)
-   - stock value: positive stock only; gram stock ÷ 1000; wholesale box stock ÷ carton qty
-   - customer credit = invoice balance + open custom bills, per customer, when they owe
-   ══════════════════════════════════════════════════════════════════════════ */
+const PERIODS = [['today', 'Today'], ['week', '7 days'], ['month', 'Month'], ['year', 'Year'], ['custom', 'Custom']];
 
-const fmtPKR = (n) => 'Rs. ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
-const fmtCompact = (n) => {
-  const v = Number(n) || 0;
-  const a = Math.abs(v);
-  if (a >= 10_000_000) return (v / 10_000_000).toFixed(1).replace(/\.0$/, '') + ' Cr';
-  if (a >= 100_000) return (v / 100_000).toFixed(1).replace(/\.0$/, '') + ' L';
-  if (a >= 1_000) return (v / 1_000).toFixed(1).replace(/\.0$/, '') + 'K';
-  return String(Math.round(v));
+const QUICK = [
+  { title: 'New sale', to: '/sales', icon: ShoppingBag },
+  { title: 'Purchase', to: '/purchases', icon: Truck },
+  { title: 'Products', to: '/products', icon: Package },
+  { title: 'Customers', to: '/customers', icon: Users },
+  { title: 'Reports', to: '/reports', icon: BarChart3 },
+];
+
+const METHOD = {
+  cash: ['Cash', 'bg-emerald-500'], card: ['Card', 'bg-blue-500'], online: ['Online', 'bg-violet-500'],
+  bank_transfer: ['Bank transfer', 'bg-cyan-500'], credit: ['Credit (udhar)', 'bg-amber-500'], split: ['Split', 'bg-slate-500'], mixed: ['Split', 'bg-slate-500'],
 };
+const methodOf = (m) => {
+  const key = String(m || 'cash').trim().toLowerCase();
+  const text = key.replace(/_/g, ' ');
+  return METHOD[key] || [text.charAt(0).toUpperCase() + text.slice(1), 'bg-slate-500'];
+};
+const timeText = (d) => d.toLocaleTimeString('en-PK', { hour: 'numeric', minute: '2-digit' });
 
-const PERIODS = [['today', 'Today'], ['week', '7 days'], ['month', 'This month'], ['year', 'This year']];
-
-function rangeFor(period) {
-  const now = new Date();
-  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  let start = startOfDay;
-  if (period === 'week') start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
-  if (period === 'month') start = new Date(now.getFullYear(), now.getMonth(), 1);
-  if (period === 'year') start = new Date(now.getFullYear(), 0, 1);
-  const end = now;
-  // Previous window of the same length, for the "vs before" comparison.
-  const span = end - start;
-  return { start, end, prevStart: new Date(start - span), prevEnd: new Date(start - 1) };
-}
-
-/* ── Small pieces ─────────────────────────────────────────────────────────── */
-
-function Delta({ now, before, invert = false }) {
-  if (!before || Math.abs(before) < 1) return <span className="text-xs text-muted-foreground">No earlier data</span>;
-  const pct = ((now - before) / Math.abs(before)) * 100;
-  const up = pct >= 0;
-  const good = invert ? !up : up;
+/** Which period the numbers are for, and a button to fetch the latest from the counter. */
+function PeriodControl({ period, setPeriod, custom, setCustom }) {
+  const { refresh, loading } = useDataStore();
+  const [busy, setBusy] = useState(false);
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t); }, []);
+  const doRefresh = async () => {
+    setBusy(true);
+    try { await refresh(); } catch { /* offline: keep showing the saved copy */ } finally { setBusy(false); }
+  };
+  const synced = parseDate(getIdbMeta()?.savedAt);
+  const pickDate = (field) => (e) => { const { value } = e.target; if (value) setCustom((c) => ({ ...c, [field]: value })); };
   return (
-    <span className={cn('inline-flex items-center gap-0.5 text-xs font-medium tabular-nums',
-      good ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
-      {up ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}
-      {Math.abs(pct).toFixed(Math.abs(pct) < 10 ? 1 : 0)}%
-      <span className="ml-1 font-normal text-muted-foreground">vs previous</span>
-    </span>
-  );
-}
-
-function Spark({ values, positive = true }) {
-  if (!values || values.length < 2) return <div className="h-9" />;
-  const w = 120; const h = 36;
-  const min = Math.min(...values, 0); const max = Math.max(...values, 1);
-  const pts = values.map((v, i) => [(i / (values.length - 1)) * w, h - ((v - min) / (max - min || 1)) * (h - 4) - 2]);
-  const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} className={cn('h-9 w-full', positive ? 'text-primary' : 'text-rose-500')} preserveAspectRatio="none" aria-hidden="true">
-      <path d={`${line} L${w},${h} L0,${h} Z`} fill="currentColor" opacity="0.09" />
-      <path d={line} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
-}
-
-function Metric({ label, value, sub, delta, spark, tone = 'default' }) {
-  return (
-    <div className="rounded-2xl border border-border/70 bg-card p-5 flex flex-col">
-      <p className="text-[13px] font-medium text-muted-foreground">{label}</p>
-      <p className={cn('mt-2 text-[26px] leading-none font-bold tabular-nums tracking-tight',
-        tone === 'negative' ? 'text-rose-600 dark:text-rose-400' : 'text-foreground')}>{value}</p>
-      <div className="mt-2 min-h-[18px]">{delta}</div>
-      {sub && <p className="text-xs text-muted-foreground">{sub}</p>}
-      <div className="mt-auto pt-3">{spark}</div>
-    </div>
-  );
-}
-
-function Card({ title, action, children, className }) {
-  return (
-    <section className={cn('rounded-2xl border border-border/70 bg-card flex flex-col min-w-0', className)}>
-      <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
-        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-        {action}
+    <div className="flex flex-col gap-2 sm:items-end">
+      <div className="flex items-center gap-2">
+        <div role="group" aria-label="Period" className="grid flex-1 grid-cols-5 rounded-full bg-foreground/[0.06] p-0.5 sm:inline-flex sm:flex-none">
+          {PERIODS.map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={period === key} onClick={() => setPeriod(key)}
+              className={cn('h-9 rounded-full px-1 text-[12.5px] font-medium transition-all sm:px-4',
+                period === key ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.12)] dark:bg-foreground/15' : 'text-muted-foreground hover:text-foreground')}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={doRefresh} disabled={busy} aria-label="Get the latest from your counter" title="Get the latest from your counter"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border/70 bg-card text-muted-foreground transition hover:text-foreground">
+          <RefreshCw size={15} className={cn((busy || loading) && 'animate-spin')} />
+        </button>
       </div>
-      <div className="px-5 pb-5 flex-1 min-w-0">{children}</div>
-    </section>
-  );
-}
-
-function CardLink({ to, children }) {
-  return (
-    <Link to={to} className="inline-flex items-center gap-0.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors">
-      {children} <ChevronRight size={13} />
-    </Link>
-  );
-}
-
-function useChartColors() {
-  const { resolvedTheme } = useTheme();
-  return useMemo(() => {
-    const css = typeof window !== 'undefined' ? getComputedStyle(document.documentElement) : null;
-    const read = (v, fb) => (css?.getPropertyValue(v).trim() || fb);
-    return {
-      primary: read('--primary', '#1478c8'),
-      grid: read('--border', '#e5e7eb'),
-      muted: read('--muted-foreground', '#6b7280'),
-      profit: resolvedTheme === 'dark' ? '#34d399' : '#059669',
-    };
-  }, [resolvedTheme]);
-}
-
-function ChartTooltip({ active, payload, label, byHour }) {
-  if (!active || !payload?.length) return null;
-  const row = payload[0].payload;
-  const title = byHour ? `${label}:00 – ${label}:59` : new Date(`${label}T00:00:00`).toLocaleDateString('en-PK', { weekday: 'short', day: 'numeric', month: 'short' });
-  return (
-    <div className="rounded-lg border border-border bg-popover px-3 py-2 text-xs shadow-lg">
-      <p className="font-medium text-foreground mb-1">{title}</p>
-      <p className="flex justify-between gap-6"><span className="text-muted-foreground">Sales</span><span className="font-semibold tabular-nums text-foreground">{fmtPKR(row.revenue)}</span></p>
-      <p className="flex justify-between gap-6"><span className="text-muted-foreground">Gross profit</span><span className="font-semibold tabular-nums text-foreground">{fmtPKR(row.gross)}</span></p>
+      {period === 'custom' ? (
+        <div className="flex items-center gap-2">
+          <DatePicker value={custom?.from} onChange={pickDate('from')} className="h-9 w-[140px] rounded-full text-[12.5px]" />
+          <span className="text-[12.5px] text-muted-foreground">to</span>
+          <DatePicker value={custom?.to} onChange={pickDate('to')} className="h-9 w-[140px] rounded-full text-[12.5px]" />
+        </div>
+      ) : synced && !isNaN(synced) && <p className="px-1 text-[12px] text-muted-foreground">Updated at {timeText(synced)}</p>}
     </div>
   );
 }
-
-const METHOD_COLORS = ['bg-primary', 'bg-emerald-500', 'bg-amber-500', 'bg-violet-500', 'bg-sky-400', 'bg-slate-400'];
-const titleCase = (s) => s.replace(/\b\w/g, (c) => c.toUpperCase());
-
-/* ══════════════════════════════════════════════════════════════════════════ */
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const { list, refresh, loading, ensureFullHistory, historyLoaded } = useDataStore();
-  const threshold = useLowStockThreshold();
-  const colors = useChartColors();
-  const [period, setPeriod] = useState('week');
-  const [refreshing, setRefreshing] = useState(false);
-
-  const sales = list('sale');
-  const saleItems = list('sale_item');
-  const saleReturns = list('sale_return');
-  const saleReturnItems = list('sale_return_item');
-  const expenses = list('expense');
-  const products = list('product');
-  const customers = list('customer');
-  const vendors = list('vendor');
-  const purchases = list('purchase');
-  const vendorPayments = list('vendor_payment');
-  const purchaseReturns = list('purchase_return');
-  const accounts = list('account');
-  const accountTxns = list('account_txn');
-  const khatas = list('customer_khata');
-  const khataPayments = list('customer_khata_payment');
-  const vendorKhatas = list('vendor_khata');
-  const vendorKhataPayments = list('vendor_khata_payment');
-  const customerPayments = list('customer_payment');
-
-  // Lookups built once per data change
-  const lookups = useMemo(() => buildSaleLookups(saleItems, saleReturns, saleReturnItems),[saleItems, saleReturns, saleReturnItems]);
-
-  // 'This year' (and its 'vs previous') reaches past the 60 days kept in memory.
-  useEffect(() => { if (period === 'year') ensureFullHistory?.(); }, [period, ensureFullHistory]);
-  const byHour = period === 'today';
-  const range = useMemo(() => rangeFor(period), [period]);
-  const cur = useMemo(() => computeWindow({ ...range, sales, expenses, byHour, ...lookups }), [range, sales, expenses, byHour, lookups]);
-  const prev = useMemo(() => computeWindow({ start: range.prevStart, end: range.prevEnd, sales, expenses, byHour, ...lookups }), [range, sales, expenses, byHour, lookups]);
-  const today = useMemo(() => {
-    const r = rangeFor('today');
-    return computeWindow({ start: r.start, end: r.end, sales, expenses, byHour: true, ...lookups });
-  }, [sales, expenses, lookups]);
-
-  // Chart series with every day/hour present (gaps shown as zero)
-  const series = useMemo(() => {
-    const keys = [];
-    if (byHour) {
-      const lastHour = new Date().getHours();
-      for (let h = 0; h <= lastHour; h++) keys.push(String(h).padStart(2, '0'));
-    } else {
-      const d = new Date(range.start);
-      while (d <= range.end && keys.length < 400) { keys.push(dayKey(d)); d.setDate(d.getDate() + 1); }
+  const [period, choose] = useState('week');
+  const [custom, setCustom] = useState(null);
+  const setPeriod = (key) => {
+    if (key === 'custom' && !custom) {
+      const iso = (d) => d.toLocaleDateString('en-CA');
+      const to = new Date();
+      setCustom({ from: iso(new Date(to.getFullYear(), to.getMonth(), to.getDate() - 29)), to: iso(to) });
     }
-    return keys.map((k) => {
-      const b = cur.buckets.get(k) || { revenue: 0, cogs: 0, count: 0 };
-      return { key: k, revenue: Math.round(b.revenue), gross: Math.round(b.revenue - b.cogs), count: b.count };
-    });
-  }, [cur, byHour, range]);
-
-  // Same definitions as the desktop dashboard: cash collected = money received in the period —
-  // customer payments + walk-in bills (paid at the till, no payment row) + custom-bill payments;
-  // purchases = non-cancelled purchase bills in the period; discounts on counted sales.
-  const periodFlow = useMemo(() => {
-    const between = (raw, a, b) => { const d = parseDate(raw); return !!d && !isNaN(d) && d >= a && d <= b; };
-    const calc = (a, b) => {
-      let collected = 0, payments = 0, bought = 0, bills = 0, discounts = 0;
-      for (const p of customerPayments) if (between(p.date_added ?? p.date_created, a, b)) { collected += Number(p.amount) || 0; payments++; }
-      for (const x of sales) if (x.customer_id == null && isActiveSale(x) && between(x.date_created, a, b)) collected += Number(x.total) || 0;
-      for (const k of khataPayments) if (k.customer_payment_id == null && between(k.date_created, a, b)) { collected += Number(k.amount) || 0; payments++; }
-      for (const p of purchases) if (String(p.status || '').toLowerCase() !== 'cancelled' && between(p.date_created, a, b)) { bought += Number(p.total) || 0; bills++; }
-      for (const x of sales) if (isActiveSale(x) && between(x.date_created, a, b)) discounts += Number(x.discount) || 0;
-      return { collected, payments, bought, bills, discounts };
-    };
-    return { cur: calc(range.start, range.end), prev: calc(range.prevStart, range.prevEnd) };
-  }, [customerPayments, khataPayments, purchases, sales, range]);
-
-  const topProducts = useMemo(() => [...cur.productSales.values()].sort((a, b) => b.qty - a.qty).slice(0, 6), [cur]);
-  const methodRows = useMemo(() => {
-    const rows = [...cur.methods.values()].sort((a, b) => b.total - a.total);
-    const total = rows.reduce((s, r) => s + r.total, 0) || 1;
-    return rows.map((r, i) => ({ ...r, share: r.total / total, color: METHOD_COLORS[i % METHOD_COLORS.length] }));
-  }, [cur]);
-
-  const stock = useMemo(() => {
-    let cost = 0; let retail = 0; const lowList = [];
-    for (const p of products) {
-      const s = Number(p.stock) || 0;
-      if (stockLevel(p, threshold) !== 'ok') lowList.push(p); // the "Running low" list: low + out, emptiest first
-      if (s <= 0) continue;
-      const units = p.unit_type === 'gram' ? s / 1000 : (Number(p.carton_qty) > 0 ? s / Number(p.carton_qty) : s);
-      cost += Math.min(units * Math.min(Number(p.purchase_price) || 0, 50_000_000), 50_000_000);
-      retail += Math.min(units * (Number(p.price) || 0), 50_000_000);
-    }
-    lowList.sort((a, b) => (Number(a.stock) || 0) - (Number(b.stock) || 0));
-    return { cost, retail, lowList, ...countStockLevels(products, threshold) };
-  }, [products, threshold]);
-
-  const receivables = useMemo(() => {
-    const kb = customerKhataNet({ khatas, khataPayments, sales, payments: customerPayments, returns: saleReturns, full: historyLoaded });
-    const rows = customers
-      .map((c) => ({ ...c, balance: (Number(c.outstanding_balance) || 0) + (kb.get(String(c.id)) || 0) }))
-      .filter((c) => c.balance > 0.5)
-      .sort((a, b) => b.balance - a.balance);
-    return { total: rows.reduce((s, c) => s + c.balance, 0), rows };
-  }, [customers, khatas, khataPayments, sales, customerPayments, saleReturns, historyLoaded]);
-
-  const payables = useMemo(() => {
-    // Same as the desktop: purchase debt + open vendor custom bills (khata).
-    const vb = vendorBalances({ purchases, vendorPayments, purchaseReturns });
-    const kb = khataBalances(vendorKhatas, vendorKhataPayments, 'vendor_id');
-    const rows = vendors.map((v) => ({ ...v, balance: (vb.get(String(v.id)) || 0) + (kb.get(String(v.id)) || 0) })).filter((v) => v.balance > 0.5);
-    return { total: rows.reduce((s, v) => s + v.balance, 0), count: rows.length };
-  }, [vendors, purchases, vendorPayments, purchaseReturns, vendorKhatas, vendorKhataPayments]);
-
-  const funds = useMemo(() => {
-    const delta = new Map();
-    for (const t of accountTxns) {
-      const k = String(t.account_id);
-      delta.set(k, (delta.get(k) || 0) + (t.type === 'in' ? 1 : -1) * (Number(t.amount) || 0));
-    }
-    let cash = 0; let bank = 0;
-    for (const a of accounts) {
-      const bal = (Number(a.opening_balance) || 0) + (delta.get(String(a.id)) || 0);
-      if (a.type === 'bank') bank += bal; else cash += bal;
-    }
-    return { cash, bank, total: cash + bank };
-  }, [accounts, accountTxns]);
-
-  const recentSales = useMemo(() => {
-    const custName = new Map(customers.map((c) => [String(c.id), c.name]));
-    return sales
-      .filter((s) => isActiveSale(s) && s.date_created)
-      .sort((a, b) => parseDate(b.date_created) - parseDate(a.date_created))
-      .slice(0, 7)
-      .map((s) => ({ ...s, customer: s.customer_id ? custName.get(String(s.customer_id)) || 'Customer' : 'Walk-in', items: (lookups.itemsBySale.get(String(s.id)) || []).length }));
-  }, [sales, customers, lookups]);
-
-  const doRefresh = async () => {
-    setRefreshing(true);
-    try { await refresh(); } catch { /* offline — keep showing cached data */ } finally { setRefreshing(false); }
+    choose(key);
   };
+  const n = useShopNumbers(period, custom);
+  const { range, cur, prev, today, yesterday, flow, stock, receivables, payables, funds, methods, items, recentSales } = n;
 
+  const pct = (a, b) => (n.canCompare ? change(a, b) : null);
+  const margin = cur.revenue > 0 ? (cur.gross / cur.revenue) * 100 : 0;
+  const best = useMemo(() => [...items].sort((a, b) => b.qty - a.qty).slice(0, 6), [items]);
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const firstName = (user?.owner_name || '').trim().split(/\s+/)[0];
-  const periodWord = { today: 'today', week: 'in the last 7 days', month: 'this month', year: 'this year' }[period];
-  const margin = cur.revenue > 0 ? (cur.gross / cur.revenue) * 100 : 0;
-  const avgTicket = cur.count ? cur.revenue / cur.count : 0;
-  const sparkOf = (field) => series.map((r) => r[field]);
+  const compared = n.canCompare && prev.count > 0 ? `${range.title}, compared with ${range.versus}` : range.title;
+  const v = { versus: range.versus };
 
   return (
-    <div className="flex flex-col gap-6 pb-6">
-      {/* ── Header ───────────────────────────────────────────────────────── */}
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+    <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-6 pb-10">
+      <header className={cn(rise, 'flex flex-col gap-5 pt-1 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between')}>
         <div className="min-w-0">
-          <p className="text-sm text-muted-foreground">
-            {new Date().toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-          </p>
-          <h1 className="mt-1 font-display text-[28px] leading-tight font-extrabold tracking-tight text-foreground">
-            {greet}{firstName ? `, ${firstName}` : ''}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Today so far: <span className="font-semibold text-foreground tabular-nums">{fmtPKR(today.revenue)}</span> from {today.count} sale{today.count === 1 ? '' : 's'}
+          <p className="text-[13px] text-muted-foreground">{new Date().toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+          <h1 className="mt-1.5 text-balance text-[30px] font-semibold leading-tight tracking-[-0.025em] sm:text-[34px]">{greet}{firstName ? `, ${firstName}` : ''}</h1>
+          <p className="mt-1 text-[14px] text-muted-foreground">
+            {today.count === 0 ? 'No sales yet today.' : <>You have sold <Rs value={today.revenue} className="font-semibold text-foreground" /> today, in {plural(today.count, 'bill')}.</>}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-border/70 bg-muted/50 p-1" role="tablist" aria-label="Period">
-            {PERIODS.map(([key, label]) => (
-              <button key={key} type="button" role="tab" aria-selected={period === key} onClick={() => setPeriod(key)}
-                className={cn('h-8 px-3 rounded-lg text-[13px] font-medium transition-all',
-                  period === key ? 'bg-card text-foreground shadow-sm ring-1 ring-border/70' : 'text-muted-foreground hover:text-foreground')}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <button type="button" onClick={doRefresh} aria-label="Refresh data" title="Fetch the latest from your counter PC"
-            className="h-10 w-10 rounded-xl border border-border bg-card inline-flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors">
-            <RefreshCw size={15} className={cn((refreshing || loading) && 'animate-spin')} />
-          </button>
-          {/* The sidebar already has "New sale" on large screens */}
-          <Link to="/sales" className="lg:hidden h-10 px-4 rounded-xl bg-primary text-primary-foreground text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm hover:opacity-95">
-            <Plus size={16} /> New sale
-          </Link>
-        </div>
-      </div>
+        <PeriodControl period={period} setPeriod={setPeriod} custom={custom} setCustom={setCustom} />
+      </header>
 
-      {/* ── Headline numbers ─────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric label="Sales" value={fmtPKR(cur.revenue)} sub={`After returns, ${periodWord}`}
-          delta={<Delta now={cur.revenue} before={prev.revenue} />} spark={<Spark values={sparkOf('revenue')} />} />
-        <Metric label="Gross profit" value={fmtPKR(cur.gross)} sub={`${margin.toFixed(1)}% margin · cost ${fmtPKR(cur.cogs)}`}
-          delta={<Delta now={cur.gross} before={prev.gross} />} spark={<Spark values={sparkOf('gross')} positive={cur.gross >= 0} />}
-          tone={cur.gross < 0 ? 'negative' : 'default'} />
-        <Metric label="Net profit" value={fmtPKR(cur.net)} sub={`After ${fmtPKR(cur.expenses)} expenses`}
-          delta={<Delta now={cur.net} before={prev.net} />} tone={cur.net < 0 ? 'negative' : 'default'}
-          spark={<div className="h-9 flex items-end"><div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-            <div className={cn('h-full rounded-full', cur.net >= 0 ? 'bg-emerald-500' : 'bg-rose-500')} style={{ width: `${cur.revenue > 0 ? Math.min(100, Math.abs(cur.net) / cur.revenue * 100) : 0}%` }} />
-          </div></div>} />
-        <Metric label="Number of sales" value={cur.count.toLocaleString('en-PK')} sub={`Average bill ${fmtPKR(avgTicket)}`}
-          delta={<Delta now={cur.count} before={prev.count} />} spark={<Spark values={sparkOf('count')} />} />
-      </div>
-
-      {/* ── Money in and out, this period ────────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          { to: '/transactions?tab=payments', icon: HandCoins, tone: 'bg-teal-500/10 text-teal-600 dark:text-teal-400', label: 'Cash collected',
-            value: fmtPKR(periodFlow.cur.collected), delta: <Delta now={periodFlow.cur.collected} before={periodFlow.prev.collected} />,
-            sub: `${periodFlow.cur.payments} payment${periodFlow.cur.payments === 1 ? '' : 's'} + walk-in bills${cur.revenue > 0 ? ` · ${Math.round((periodFlow.cur.collected / cur.revenue) * 100)}% of sales` : ''}` },
-          { to: '/purchases', icon: PackagePlus, tone: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400', label: 'Purchases',
-            value: fmtPKR(periodFlow.cur.bought), delta: <Delta now={periodFlow.cur.bought} before={periodFlow.prev.bought} invert />,
-            sub: `${periodFlow.cur.bills} bill${periodFlow.cur.bills === 1 ? '' : 's'} ${periodWord}` },
-          { to: '/expenses', icon: Receipt, tone: 'bg-rose-500/10 text-rose-600 dark:text-rose-400', label: 'Expenses',
-            value: fmtPKR(cur.expenses), delta: <Delta now={cur.expenses} before={prev.expenses} invert />,
-            sub: `Discounts given ${fmtPKR(periodFlow.cur.discounts)}` },
-          { to: '/inventory', icon: AlertTriangle, tone: stock.low + stock.out ? 'bg-amber-500/12 text-amber-700 dark:text-amber-400' : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400', label: 'Low stock',
-            value: `${stock.low.toLocaleString('en-PK')} item${stock.low === 1 ? '' : 's'}`, delta: null,
-            sub: `At or below ${threshold} · ${stock.out.toLocaleString('en-PK')} out of stock${stock.oversold ? ` (${stock.oversold} oversold)` : ''}` },
-        ].map((t) => (
-          <Link key={t.label} to={t.to} className="group rounded-2xl border border-border/70 bg-card p-5 flex flex-col gap-3 hover:border-foreground/20 transition-colors">
-            <div className="flex items-center justify-between gap-3">
-              <span className={cn('h-9 w-9 rounded-xl inline-flex items-center justify-center shrink-0', t.tone)}><t.icon size={17} /></span>
-              {t.delta}
-            </div>
-            <div className="min-w-0">
-              <p className="text-[13px] font-medium text-muted-foreground">{t.label}</p>
-              <p className="mt-1 text-xl font-bold tabular-nums tracking-tight text-foreground truncate">{t.value}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground truncate">{t.sub}</p>
-            </div>
+      <nav aria-label="Shortcuts" className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0">
+        {QUICK.map((q, i) => (
+          <Link key={q.to} to={q.to}
+            className={cn('inline-flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-[13px] font-medium transition active:scale-[0.98]',
+              i === 0 ? 'bg-foreground text-background hover:opacity-90' : 'border border-border/70 bg-card text-foreground/80 hover:border-foreground/25 hover:text-foreground')}>
+            <q.icon size={15} strokeWidth={1.9} aria-hidden="true" /> {q.title}
           </Link>
         ))}
-      </div>
+      </nav>
 
-      {/* ── Trend + payment methods ──────────────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card title={byHour ? 'Sales by hour, today' : 'Sales and gross profit'} className="xl:col-span-2"
-          action={<div className="flex items-center gap-4 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: colors.primary }} />Sales</span>
-            <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3 rounded" style={{ background: colors.profit }} />Gross profit</span>
-          </div>}>
-          <div className="h-[280px] -ml-2">
-            {cur.count === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center text-sm text-muted-foreground">
-                <Receipt size={22} className="mb-2 opacity-50" /> No sales {periodWord} yet.
-              </div>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={series} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke={colors.grid} strokeDasharray="3 3" />
-                  <XAxis dataKey="key" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: colors.muted }} minTickGap={16}
-                    tickFormatter={(k) => (byHour ? `${Number(k)}h` : new Date(`${k}T00:00:00`).toLocaleDateString('en-PK', period === 'year' ? { month: 'short' } : { day: 'numeric', month: 'short' }))} />
-                  <YAxis tickLine={false} axisLine={false} width={52} tick={{ fontSize: 11, fill: colors.muted }} tickFormatter={fmtCompact} />
-                  <Tooltip cursor={{ fill: colors.grid, opacity: 0.35 }} content={<ChartTooltip byHour={byHour} />} />
-                  <Bar dataKey="revenue" fill={colors.primary} radius={[4, 4, 0, 0]} maxBarSize={36} />
-                  <Line dataKey="gross" type="monotone" stroke={colors.profit} strokeWidth={2} dot={false} />
-                </ComposedChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-        </Card>
+      <TileGroup title="Sales and profit" sub={n.ready ? compared : `${range.title}. Loading older bills…`}>
+        <Tile i={0} label="Revenue" hint="Total sales, after returns" value={cur.revenue} icon={Banknote} tint="sky" to="/transactions" pct={pct(cur.revenue, prev.revenue)} {...v} />
+        <Tile i={1} label="Gross profit" hint={`After cost of goods, ${margin.toFixed(1)}% margin`} value={cur.gross} icon={TrendingUp} tint="emerald" tone={cur.gross < 0 ? 'bad' : undefined} to="/reports" pct={pct(cur.gross, prev.gross)} {...v} />
+        <Tile i={2} label="Expenses" hint="Rent, bills, salaries and other costs" value={cur.expenses} icon={HandCoins} tint="rose" to="/expenses" pct={pct(cur.expenses, prev.expenses)} better="down" {...v} />
+        <Tile i={3} label="Net profit" hint="Gross profit minus expenses" value={cur.net} icon={cur.net < 0 ? TrendingDown : Wallet} tint={cur.net < 0 ? 'rose' : 'emerald'} tone={cur.net < 0 ? 'bad' : 'good'} to="/balance-sheet" pct={pct(cur.net, prev.net)} {...v} />
+      </TileGroup>
 
-        <Card title="How customers paid" action={<span className="text-xs text-muted-foreground">{periodWord}</span>}>
-          {methodRows.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">No payments yet.</p>
-          ) : (
-            <>
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
-                {methodRows.map((m) => <div key={m.method} className={m.color} style={{ width: `${m.share * 100}%` }} title={titleCase(m.method)} />)}
-              </div>
-              <ul className="mt-5 grid gap-3">
-                {methodRows.map((m) => (
-                  <li key={m.method} className="flex items-center gap-3 text-sm">
-                    <span className={cn('h-2.5 w-2.5 rounded-full shrink-0', m.color)} />
-                    <span className="flex-1 min-w-0 truncate text-foreground">{titleCase(m.method)}</span>
-                    <span className="text-xs text-muted-foreground tabular-nums">{m.count} · {Math.round(m.share * 100)}%</span>
-                    <span className="w-28 text-right font-semibold tabular-nums text-foreground">{fmtPKR(m.total)}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </Card>
-      </div>
+      <TileGroup title="Activity" sub={range.title}>
+        <Tile i={4} label="Today’s sales" hint={yesterday.count ? 'Compared with yesterday by this time' : 'Sold so far today'} value={today.revenue} icon={Zap} tint="amber" to="/sales" pct={change(today.revenue, yesterday.revenue)} versus="yesterday by this time" />
+        <Tile i={5} label="Bills" hint={cur.count ? `Average bill Rs ${num(cur.revenue / cur.count)}` : 'Number of sales'} value={cur.count} count icon={Receipt} tint="violet" to="/invoices" pct={pct(cur.count, prev.count)} {...v} />
+        <Tile i={6} label="Cash collected" hint={flow.cur.collected > cur.revenue && cur.revenue > 0 ? 'Includes old dues recovered' : 'Payments actually received'} value={flow.cur.collected} icon={HandCoins} tint="teal" to="/transactions?tab=payments" pct={pct(flow.cur.collected, flow.prev.collected)} {...v} />
+        <Tile i={7} label="Purchases" hint={flow.cur.bills ? `Stock bought, ${plural(flow.cur.bills, 'bill')}` : 'Stock bought from vendors'} value={flow.cur.bought} icon={Truck} tint="orange" to="/purchases" pct={pct(flow.cur.bought, flow.prev.bought)} better={null} {...v} />
+      </TileGroup>
 
-      {/* ── Financial position ───────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          { to: '/accounts', icon: Wallet, tone: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400', label: 'Cash & bank', value: funds.total,
-            sub: `Cash ${fmtPKR(funds.cash)} · Bank ${fmtPKR(funds.bank)}`, negative: funds.total < 0 },
-          { to: '/loans', icon: Users, tone: 'bg-sky-500/10 text-sky-600 dark:text-sky-400', label: 'Customers owe you', value: receivables.total,
-            sub: `${receivables.rows.length} customer${receivables.rows.length === 1 ? '' : 's'}, incl. custom bills` },
-          { to: '/vendors', icon: Truck, tone: 'bg-amber-500/10 text-amber-700 dark:text-amber-400', label: 'You owe vendors', value: payables.total,
-            sub: `${payables.count} vendor${payables.count === 1 ? '' : 's'}` },
-          { to: '/inventory', icon: Boxes, tone: 'bg-violet-500/10 text-violet-600 dark:text-violet-400', label: 'Stock at cost', value: stock.cost,
-            sub: `Sells for ${fmtPKR(stock.retail)}` },
-        ].map((t) => (
-          <Link key={t.label} to={t.to} className="group rounded-2xl border border-border/70 bg-card p-5 flex items-start gap-4 hover:border-foreground/20 transition-colors">
-            <span className={cn('h-10 w-10 rounded-xl inline-flex items-center justify-center shrink-0', t.tone)}><t.icon size={18} /></span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-medium text-muted-foreground">{t.label}</p>
-              <p className={cn('mt-1 text-xl font-bold tabular-nums tracking-tight', t.negative ? 'text-rose-600 dark:text-rose-400' : 'text-foreground')}>{fmtPKR(t.value)}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground truncate">{t.sub}</p>
-            </div>
-            <ChevronRight size={16} className="text-muted-foreground/50 group-hover:text-foreground transition-colors mt-1" />
-          </Link>
-        ))}
-      </div>
+      <TileGroup title="Stock and balances" sub="Right now">
+        <Tile i={8} label="Stock at cost" hint={`${plural(stock.total, 'product')}, at what you paid`} value={stock.cost} icon={Boxes} tint="cyan" to="/products" />
+        <Tile i={9} label="Stock at retail" hint={`Rs ${num(Math.max(0, stock.retail - stock.cost))} profit if all sold`} value={stock.retail} icon={Package} tint="emerald" to="/products" />
+        <Tile i={10} label="Customers owe you" hint={receivables.rows.length ? `${plural(receivables.rows.length, 'customer')} with dues` : 'Nobody owes you anything'} value={receivables.total} icon={Users} tint="rose" tone={receivables.total > 0 ? 'bad' : undefined} to="/loans" />
+        <Tile i={11} label="You owe vendors" hint={payables.rows.length ? `${plural(payables.rows.length, 'vendor')} waiting for payment` : 'You are all paid up'} value={payables.total} icon={Store} tint="amber" tone={payables.total > 0 ? 'warn' : undefined} to="/vendors" />
+      </TileGroup>
 
-      {/* ── Products ─────────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card title="Best sellers" className="xl:col-span-2" action={<CardLink to="/reports">Reports</CardLink>}>
-          {topProducts.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">Nothing sold {periodWord} yet.</p>
-          ) : (
-            <ul className="grid gap-3.5">
-              {topProducts.map((p, i) => (
-                <li key={p.name + i} className="grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-3">
-                  <span className="text-xs font-semibold text-muted-foreground tabular-nums">{i + 1}</span>
-                  <div className="min-w-0">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <p className="text-sm font-medium text-foreground truncate">{p.name}</p>
-                      <p className="text-xs text-muted-foreground tabular-nums shrink-0">{Number(p.qty.toFixed(2)).toLocaleString('en-PK')} sold</p>
-                    </div>
-                    <div className="mt-1.5 h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                      <div className="h-full rounded-full bg-primary" style={{ width: `${(p.revenue / (topProducts[0].revenue || 1)) * 100}%` }} />
-                    </div>
-                  </div>
-                  <span className="w-28 text-right text-sm font-semibold tabular-nums text-foreground">{fmtPKR(p.revenue)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
-        <Card title="Running low" action={<CardLink to="/inventory">Inventory</CardLink>}>
-          {stock.lowList.length === 0 ? (
-            <div className="py-8 text-center">
-              <p className="text-sm font-medium text-foreground">Stock looks healthy</p>
-              <p className="text-xs text-muted-foreground mt-1">Nothing at or below {threshold} units.</p>
-            </div>
-          ) : (
-            <>
-              <p className="mb-3 text-xs text-muted-foreground">
-                {stock.low} product{stock.low === 1 ? '' : 's'} at or below {threshold}
-                {stock.out > 0 && <> · <span className="font-medium text-rose-600 dark:text-rose-400">{stock.out} out of stock</span></>}
-              </p>
-              <ul className="divide-y divide-border/60">
-                {stock.lowList.slice(0, 6).map((p) => {
-                  const s = Number(p.stock) || 0;
-                  return (
-                    <li key={p.id} className="flex items-center gap-3 py-2.5">
-                      <AlertTriangle size={14} className={cn('shrink-0', s <= 0 ? 'text-rose-500' : 'text-amber-500')} />
-                      <span className="flex-1 min-w-0 truncate text-sm text-foreground">{p.name}</span>
-                      <span className={cn('text-xs font-semibold tabular-nums rounded-md px-1.5 py-0.5',
-                        s <= 0 ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400' : 'bg-amber-500/10 text-amber-700 dark:text-amber-400')}>
-                        {s <= 0 ? 'Out' : `${s} left`}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-        </Card>
-      </div>
-
-      {/* ── Recent activity ─────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card title="Latest sales" className="xl:col-span-2" action={<CardLink to="/transactions">All sales</CardLink>}>
-          {recentSales.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">No sales yet.</p>
-          ) : (
-            <ul className="divide-y divide-border/60 -mx-1">
-              {recentSales.map((s) => {
-                const d = parseDate(s.date_created);
-                const credit = /credit|udhar|khata/i.test(String(s.payment_method || ''));
+      <div className="grid gap-4 xl:grid-cols-3">
+        <SalesPanel n={n} />
+        <Panel className="flex flex-col p-5 sm:p-6">
+          <PanelHead title="How customers paid" sub={range.title} />
+          {methods.length === 0 ? <Empty icon={Wallet}>No payments {range.phrase} yet.</Empty> : (
+            <ul className="mt-5 space-y-5">
+              {methods.slice(0, 6).map((m) => {
+                const [label, tone] = methodOf(m.method);
                 return (
-                  <li key={s.id} className="flex items-center gap-3 px-1 py-2.5">
-                    <span className="h-8 w-8 rounded-full bg-muted inline-flex items-center justify-center text-[11px] font-semibold text-muted-foreground shrink-0">
-                      {s.customer === 'Walk-in' ? 'W' : s.customer.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-foreground truncate">{s.customer}</p>
-                      <p className="text-xs text-muted-foreground tabular-nums">
-                        {d ? d.toLocaleString('en-PK', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''}
-                        {s.items ? ` · ${s.items} item${s.items === 1 ? '' : 's'}` : ''}
-                      </p>
+                  <li key={m.method}>
+                    <div className="mb-2 flex items-baseline gap-2 text-[13px]">
+                      <span className="font-medium">{label}</span>
+                      <span className="text-[12px] tabular-nums text-muted-foreground">{Math.round(m.share * 100)}%</span>
+                      <Rs value={m.total} className="ml-auto font-semibold" />
                     </div>
-                    <span className={cn('text-[11px] font-medium rounded-md px-1.5 py-0.5',
-                      credit ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400' : 'bg-muted text-muted-foreground')}>
-                      {titleCase(String(s.payment_method || 'cash'))}
-                    </span>
-                    <span className="w-28 text-right text-sm font-semibold tabular-nums text-foreground">{fmtPKR(s.total)}</span>
+                    <Bar share={m.share} className={tone} />
                   </li>
                 );
               })}
             </ul>
           )}
-        </Card>
+        </Panel>
+      </div>
 
-        <Card title="Who owes you most" action={<CardLink to="/loans">Receivables</CardLink>}>
-          {receivables.rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">No customer owes you anything.</p>
-          ) : (
-            <ul className="divide-y divide-border/60">
-              {receivables.rows.slice(0, 6).map((c) => (
-                <li key={c.id}>
-                  <Link to={`/customers/${c.id}`} className="flex items-center gap-3 py-2.5 group">
-                    <span className="flex-1 min-w-0">
-                      <span className="block text-sm font-medium text-foreground truncate group-hover:underline">{c.name}</span>
-                      {c.phone && <span className="block text-xs text-muted-foreground tabular-nums">{c.phone}</span>}
-                    </span>
-                    <span className="text-sm font-semibold tabular-nums text-foreground">{fmtPKR(c.balance)}</span>
-                  </Link>
-                </li>
-              ))}
+      <ProfitPanel n={n} />
+
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <Panel className="flex flex-col p-5 sm:p-6">
+          <PanelHead title="Customers who owe you" sub="Biggest balances first" to="/loans" />
+          {receivables.rows.length === 0 ? <Empty icon={CheckCircle2}>Nobody owes you anything.</Empty>
+            : <ul className="mt-3 divide-y divide-border/50">{receivables.rows.slice(0, 5).map((c) => <OwedRow key={c.id} to={`/customers/${c.id}`} name={c.name} phone={c.phone} balance={c.balance} />)}</ul>}
+        </Panel>
+        <Panel className="flex flex-col p-5 sm:p-6">
+          <PanelHead title="Vendors you owe" sub="Biggest balances first" to="/vendors" />
+          {payables.rows.length === 0 ? <Empty icon={CheckCircle2}>You’re all paid up.</Empty>
+            : <ul className="mt-3 divide-y divide-border/50">{payables.rows.slice(0, 5).map((x) => <OwedRow key={x.id} to={`/vendors/${x.id}`} name={x.name} phone={x.phone} balance={x.balance} />)}</ul>}
+        </Panel>
+        <Panel className="flex flex-col p-5 sm:p-6 md:col-span-2 xl:col-span-1">
+          <PanelHead title="Cash and bank" sub="What each account holds" to="/accounts" linkLabel="Accounts" />
+          {funds.rows.length === 0 ? <Empty icon={Landmark}>Add your cash drawer and bank accounts to see them here.</Empty> : (
+            <>
+              <ul className="mt-3 flex-1 divide-y divide-border/50">
+                {funds.rows.slice(0, 4).map((a) => {
+                  const Icon = a.type === 'bank' ? Landmark : Wallet;
+                  return (
+                    <li key={a.id} className="flex items-center gap-3 py-2.5">
+                      <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground/70"><Icon size={14} /></span>
+                      <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium">{a.name}</span><span className="block text-[11.5px] text-muted-foreground">{a.type === 'bank' ? 'Bank' : 'Cash'}</span></span>
+                      <Rs value={a.balance} className={cn('shrink-0 text-[13px] font-semibold', a.balance < 0 && 'text-rose-600 dark:text-rose-400')} />
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="mt-2 flex items-baseline justify-between border-t border-border/60 pt-3 text-[13px] font-semibold">
+                {funds.rows.length > 4 ? `All ${funds.rows.length} accounts` : 'Total'} <Rs value={funds.total} className={cn('text-[18px] tracking-tight', funds.total < 0 && 'text-rose-600 dark:text-rose-400')} />
+              </p>
+            </>
+          )}
+        </Panel>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel className="flex flex-col p-5 sm:p-6">
+          <PanelHead title="Stock health" sub={`${plural(stock.total, 'product')}, ${stock.attention.length.toLocaleString('en-PK')} need attention`} to="/products?view=inventory" linkLabel="Inventory" />
+          {stock.total > 0 && (
+            <div className="mt-5">
+              <div className="flex h-2.5 gap-[3px] overflow-hidden rounded-full" aria-hidden="true">
+                {[[stock.ok, 'bg-emerald-500'], [stock.low, 'bg-amber-500'], [stock.out, 'bg-rose-500']].filter(([x]) => x > 0)
+                  .map(([x, c]) => <span key={c} className={cn('h-full min-w-1.5 rounded-full', c)} style={{ flexGrow: x }} />)}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-muted-foreground">
+                {[['In stock', stock.ok, 'bg-emerald-500'], [`Low (${n.threshold} or less)`, stock.low, 'bg-amber-500'], [stock.oversold ? `Out of stock (${stock.oversold} oversold)` : 'Out of stock', stock.out, 'bg-rose-500']].map(([l, x, c]) => (
+                  <span key={c} className="inline-flex items-center gap-1.5"><i className={cn('h-2 w-2 rounded-full', c)} />{l} <b className="font-semibold tabular-nums text-foreground">{x.toLocaleString('en-PK')}</b></span>
+                ))}
+              </div>
+            </div>
+          )}
+          {stock.attention.length === 0 ? <Empty icon={CheckCircle2}>{stock.total ? 'Everything is well stocked.' : 'Add products to follow your stock here.'}</Empty> : (
+            <ul className="mt-5 flex-1 divide-y divide-border/50 border-t border-border/50 pt-1">
+              {stock.attention.slice(0, 5).map((p) => {
+                const out = (Number(p.stock) || 0) <= 0;
+                return (
+                  <li key={p.id} className="flex items-center gap-3 py-2.5">
+                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium">{p.name}</span>{p.category && <span className="block truncate text-[11.5px] text-muted-foreground">{p.category}</span>}</span>
+                    <span className={cn('shrink-0 text-[12.5px] font-semibold tabular-nums', out ? 'text-rose-600 dark:text-rose-400' : 'text-amber-700 dark:text-amber-400')}>{out ? 'Out of stock' : `${stockLeft(p)} left`}</span>
+                  </li>
+                );
+              })}
             </ul>
           )}
-        </Card>
+        </Panel>
+
+        <Panel className="flex flex-col p-5 sm:p-6">
+          <PanelHead title="Best sellers" sub={`Most sold ${range.phrase}`} to="/reports" linkLabel="Reports" />
+          {best.length === 0 ? <Empty icon={ShoppingBag}>Nothing sold {range.phrase} yet.</Empty> : (
+            <ol className="mt-5 flex flex-1 flex-col justify-between gap-4">
+              {best.map((p, i) => (
+                <li key={p.id} className="grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-3">
+                  <span className="text-[12px] font-medium tabular-nums text-muted-foreground">{i + 1}</span>
+                  <div className="min-w-0">
+                    <p className="mb-1.5 flex items-baseline justify-between gap-3"><span className="truncate text-[13px] font-medium">{p.name}</span><span className="shrink-0 text-[12px] tabular-nums text-muted-foreground">{qtyText(p.qty)} sold</span></p>
+                    <Bar share={p.qty / best[0].qty} className={i === 0 ? 'bg-primary' : 'bg-primary/45'} />
+                  </div>
+                  <Rs value={p.revenue} className="min-w-[84px] text-right text-[13px] font-semibold" />
+                </li>
+              ))}
+            </ol>
+          )}
+        </Panel>
+      </div>
+
+      <BusyHours week={n.week} />
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <Panel className="flex flex-col p-5 sm:p-6">
+          <PanelHead title="Recent sales" sub="The latest bills" to="/transactions" />
+          {recentSales.length === 0 ? <Empty icon={Receipt}>No sales yet. Your first bill will show here.</Empty> : (
+            <ul className="mt-3 flex-1 divide-y divide-border/50">
+              {recentSales.map((s) => {
+                const d = parseDate(s.date_created);
+                const [label, tone] = methodOf(s.payment_method);
+                const isToday = d.toDateString() === new Date().toDateString();
+                return (
+                  <li key={s.id} className="flex items-center gap-3 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px] font-medium">{s.customer}</p>
+                      <p className="truncate text-[11.5px] tabular-nums text-muted-foreground">{isToday ? timeText(d) : d.toLocaleDateString('en-PK', { day: 'numeric', month: 'short' })}, {formatInvoiceId(s.id, s.date_created)}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <Rs value={s.total} className="text-[13.5px] font-semibold" />
+                      <p className="flex items-center justify-end gap-1.5 text-[11.5px] text-muted-foreground"><i className={cn('h-1.5 w-1.5 rounded-full', tone)} />{label}</p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Panel>
+        <ItemsPanel n={n} />
       </div>
     </div>
   );

@@ -3,6 +3,7 @@
 // src/main/main.ts buildReceiptPdfHtml 72mm wrapper) so web receipts match the
 // desktop exactly. Settings are stored in localStorage (no backend changes).
 
+import { pdfBlob, savePdf } from '../lib/pdf';
 import { buildInvoiceHtml as buildDesktopInvoiceHtml } from './desktopReceipt';
 
 const SETTINGS_KEY = 'osatech_receipt_settings';
@@ -434,16 +435,16 @@ export function printHtml(html, { autoPrint = true } = {}) {
   doc.write(html);
   doc.close();
   if (autoPrint) {
-    iframe.onload = () => {
-      setTimeout(() => {
-        try { iframe.contentWindow?.focus(); iframe.contentWindow?.print(); } catch { /* frame already gone */ }
-        setTimeout(() => iframe.remove(), 60_000);
-      }, 150);
+    let printed = false; // once only, or the print window comes back after it is closed
+    const print = () => {
+      if (printed) return;
+      printed = true;
+      try { iframe.contentWindow?.focus(); iframe.contentWindow?.print(); } catch { /* frame already gone */ }
+      setTimeout(() => iframe.remove(), 60_000);
     };
+    iframe.onload = () => setTimeout(print, 150);
     // Some browsers fire load before onload is attached
-    setTimeout(() => {
-      try { iframe.contentWindow.focus(); iframe.contentWindow.print(); } catch { /* already printed */ }
-    }, 400);
+    setTimeout(print, 400);
   }
   return iframe;
 }
@@ -454,36 +455,9 @@ export function printHtml(html, { autoPrint = true } = {}) {
  * thermal gets a 72mm-wide page with auto height, formal gets A4.
  */
 export async function downloadInvoicePdf(data) {
-  const { default: html2pdf } = await import('html2pdf.js');
-  const html = buildInvoiceHtml(data);
-  const iframe = document.createElement('iframe');
-  iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:1400px;border:0;';
-  document.body.appendChild(iframe);
-  const doc = iframe.contentDocument || iframe.contentWindow.document;
-  doc.open();
-  doc.write(html);
-  doc.close();
-  await new Promise((r) => setTimeout(r, 350)); // let styles/layout settle
   const isThermal = data.settings.invoice_style !== 'formal';
-  // Target the invoice element itself, not body — body carries screen-view
-  // chrome (grey background, centering) that shouldn't be in the PDF.
-  const el = doc.querySelector(isThermal ? '.receipt' : '.page') || doc.body;
-  const filename = `${formatInvoiceId(data.saleId, data.date)}.pdf`;
-  const heightMm = Math.max(80, (el.scrollHeight * 25.4) / 96 + 6);
-  const opt = {
-    margin: 0,
-    filename,
-    image: { type: 'jpeg', quality: 0.97 },
-    html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-    jsPDF: isThermal
-      ? { unit: 'mm', format: [72, heightMm], orientation: 'portrait' }
-      : { unit: 'mm', format: 'a4', orientation: 'portrait' },
-  };
-  try {
-    await html2pdf().set(opt).from(el).save();
-  } finally {
-    document.body.removeChild(iframe);
-  }
+  // The bill itself, not the body: the body carries the grey background used on screen
+  await savePdf(buildInvoiceHtml(data), `${formatInvoiceId(data.saleId, data.date)}.pdf`, isThermal ? { roll: 72 } : { selector: '.page' });
 }
 
 /** Open the invoice in a new browser tab (view + print from there). */
@@ -640,17 +614,7 @@ tbody tr:nth-child(even){background:#fafafa}
  * @param {string} filename - e.g. "statement-Ali.pdf"
  */
 export async function downloadStatementPdf(html, filename) {
-  const { default: html2pdf } = await import('html2pdf.js');
-  const iframe = document.createElement('iframe');
-  iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:1400px;border:0;';
-  document.body.appendChild(iframe);
-  const doc = iframe.contentDocument || iframe.contentWindow.document;
-  doc.open(); doc.write(html); doc.close();
-  await new Promise((r) => setTimeout(r, 350));
-  const el = doc.body;
-  const opt = { margin: 0, filename, image: { type: 'jpeg', quality: 0.97 }, html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } };
-  try { await html2pdf().set(opt).from(el).save(); }
-  finally { document.body.removeChild(iframe); }
+  await savePdf(html, filename);
 }
 
 /**
@@ -660,21 +624,7 @@ export async function downloadStatementPdf(html, filename) {
  * @returns {'shared'|'downloaded'} how it was sent
  */
 export async function shareStatementViaWhatsApp(html, { name, phone, balance, filename }) {
-  const { default: html2pdf } = await import('html2pdf.js');
-  const iframe = document.createElement('iframe');
-  iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:1400px;border:0;';
-  document.body.appendChild(iframe);
-  const doc = iframe.contentDocument || iframe.contentWindow.document;
-  doc.open(); doc.write(html); doc.close();
-  await new Promise((r) => setTimeout(r, 350));
-  const opt = { margin: 0, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } };
-  let blob;
-  try {
-    blob = await html2pdf().set(opt).from(doc.body).output('blob');
-  } finally {
-    document.body.removeChild(iframe);
-  }
-
+  const blob = await pdfBlob(html);
   const fname = filename || `statement-${name}.pdf`;
   const file = new File([blob], fname, { type: 'application/pdf' });
 

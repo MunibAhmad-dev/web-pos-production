@@ -56,7 +56,7 @@ function NotificationBell({ udharCount = 0 }) {
       <button
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          'relative flex h-9 w-9 items-center justify-center rounded-lg border border-border/60 bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+          'relative flex h-10 w-10 items-center justify-center rounded-full border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
           open && 'bg-accent text-foreground',
         )}
       >
@@ -216,7 +216,7 @@ function ProfileMenu() {
           <button
             type="button"
             aria-label="Account menu"
-            className="flex items-center gap-2 rounded-lg py-1 pl-1 pr-1.5 transition-colors hover:bg-muted sm:pr-2.5"
+            className="flex items-center gap-2 rounded-full py-1 pl-1 pr-1.5 transition-colors hover:bg-foreground/[0.05] sm:pr-2.5"
           >
             <Avatar className="h-8 w-8">
               <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">{initials(name)}</AvatarFallback>
@@ -278,23 +278,23 @@ function ProfileMenu() {
 export default function Topbar({ onMenuClick, title, udharCount = 0 }) {
   const location = useLocation();
   const isMac = typeof navigator !== 'undefined' && navigator.platform?.toUpperCase().includes('MAC');
-  const activeGroup = navGroups.find((g) => g.items.some((i) => i.to === location.pathname));
+  const activeGroup = navGroups.find((g) => g.items.some((i) => location.pathname === i.to || location.pathname.startsWith(`${i.to}/`)));
   const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true }));
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b border-border/70 bg-card/90 px-4 backdrop-blur-md sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b border-border/60 bg-background/85 px-4 backdrop-blur-md sm:px-6 lg:px-8">
       <button
         type="button"
         onClick={onMenuClick}
         aria-label="Open menu"
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border text-foreground transition-colors hover:bg-muted lg:hidden"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border/70 bg-card text-foreground transition-colors hover:bg-muted lg:hidden"
       >
         <Menu size={18} />
       </button>
 
       <div className="min-w-0 flex-1">
         {activeGroup && activeGroup.placement !== 'footer' && (
-          <p className="hidden text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground sm:block">{activeGroup.label}</p>
+          <p className="hidden text-[12px] leading-tight text-muted-foreground sm:block">{activeGroup.label}</p>
         )}
         <h1 className="truncate text-base font-semibold leading-tight tracking-tight text-foreground sm:text-lg">{title}</h1>
       </div>
@@ -303,16 +303,16 @@ export default function Topbar({ onMenuClick, title, udharCount = 0 }) {
         <button
           type="button"
           onClick={openSearch}
-          className="hidden h-9 w-60 items-center justify-between rounded-lg border border-border bg-background px-3 text-sm text-muted-foreground transition-colors hover:border-foreground/20 md:flex"
+          className="hidden h-10 w-60 items-center justify-between rounded-full border border-border/70 bg-card pl-4 pr-2.5 text-[13.5px] text-muted-foreground transition-colors hover:border-foreground/20 md:flex"
         >
           <span className="flex items-center gap-2"><Search size={15} /> Search pages…</span>
-          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-medium">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+          <kbd className="rounded-full border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-medium">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
         <button
           type="button"
           onClick={openSearch}
           aria-label="Search"
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
+          className="flex h-10 w-10 items-center justify-center rounded-full border border-border/70 bg-card text-muted-foreground transition-colors hover:text-foreground md:hidden"
         >
           <Search size={16} />
         </button>
