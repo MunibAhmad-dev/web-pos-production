@@ -15,6 +15,8 @@ import { customerActions, customerLookups, saleActions } from './customers';
 import { employeeActions } from './employees';
 import { accountActions } from './accounts';
 import { reportActions } from './reports';
+import { distributionActions } from './distribution';
+import { firstBatch } from './pharmacy';
 import { cash, cashOf, guardAdvance, isMedicine, lotFor, lotsOf, payCheque, payFrom, paymentNote, stockMoves, undoCheque } from './moves';
 
 const answer = (fn) => async (...args) => {
@@ -396,7 +398,7 @@ const shop = {
     if (price <= cost) fail('Selling price must be higher than purchase price'); if (all('product').some((x) => x.name === name)) fail(`Product "${name}" already exists`);
     const product = { ...d, id: id(), name, price, purchase_price: cost, stock, barcode: d.barcode || '', unit: d.unit || '', unit_type: d.unit_type || 'piece', product_type: d.product_type || 'general', metadata: d.metadata || '{}', purchase_status: 'available', created_at: now, updated_at: now };
     const batch = { id: id(), product_id: product.id, quantity_added: stock, quantity_remaining: stock, purchase_price: product.unit_type === 'gram' ? cost / 1000 : cost, date_added: now, date_created: now };
-    await write([ev('product', 'create', product), ...(stock > 0 ? [ev('inventory_batch', 'create', batch)] : [])]); return { data: product };
+    await write([ev('product', 'create', product), ...(stock > 0 ? (isMedicine(product) ? firstBatch(product, { expiry: product.expiry_date }, now) : [ev('inventory_batch', 'create', batch)]) : [])]); return { data: product };
   }),
   getSettings: answer(() => {
     const s = all('settings')[0] || {}; const mine = getReceiptSettings(); const name = s.store_name || s.business_name || mine.store_name || signedInShop() || 'My Store';
@@ -422,4 +424,4 @@ const papers = {
 /** Customer screens: each desktop handler, wrapped the same way as the vendor ones. */
 const wrap = (fns) => Object.fromEntries(Object.entries(fns).map(([k, fn]) => [k, answer(fn)]));
 
-export const api = { ...vendorActions, ...customBills, ...vendorReports, ...cheques, ...purchaseActions, ...shop, ...papers, ...wrap(customerActions), ...wrap(saleActions), ...wrap(customerLookups), ...wrap(employeeActions), ...wrap(accountActions), ...wrap(reportActions) };
+export const api = { ...vendorActions, ...customBills, ...vendorReports, ...cheques, ...purchaseActions, ...shop, ...papers, ...wrap(customerActions), ...wrap(saleActions), ...wrap(customerLookups), ...wrap(employeeActions), ...wrap(accountActions), ...wrap(reportActions), ...wrap(distributionActions) };

@@ -3,6 +3,7 @@
 // src/main/main.ts buildReceiptPdfHtml 72mm wrapper) so web receipts match the
 // desktop exactly. Settings are stored in localStorage (no backend changes).
 
+import { fillMessage, messageSettings } from '../lib/salesPin';
 import { pdfBlob, savePdf } from '../lib/pdf';
 import { buildInvoiceHtml as buildDesktopInvoiceHtml } from './desktopReceipt';
 
@@ -477,6 +478,14 @@ export function buildWhatsAppLink(data) {
   const balance = data.balance ?? 0;
   const storeName = data.settings.store_name || 'Store';
   const invoiceId = formatInvoiceId(data.saleId, data.date);
+  let phone = String(data.customerPhone).replace(/\D/g, '');
+  if (phone.startsWith('0')) phone = '92' + phone.substring(1);
+  const own = messageSettings();
+  if (own.own) { // the shop's own words, from Settings → WhatsApp message
+    const plain = (n) => Math.round(Number(n) || 0).toLocaleString('en-PK');
+    const text = fillMessage(own.text, { customer: data.customerName || 'customer', store: storeName, total: plain(data.total), balance: plain(Math.max(0, balance)), sale_id: invoiceId, date: data.date });
+    return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  }
   let msg = `🧾 *Invoice: ${invoiceId}*\n*${storeName}*\n`;
   msg += `📅 ${data.date}\n───────────────────\n`;
   data.items.forEach((i) => { msg += `▪ ${i.name} x${i.qty} = ${fmtPKR(i.price * i.qty)}\n`; });
@@ -495,8 +504,6 @@ export function buildWhatsAppLink(data) {
   else if (balance < 0) msg += `🟢 *واپسی: ${fmtPKR(Math.abs(balance))}*\n`;
   else msg += `🟢 *مکمل ادائیگی ہو گئی*\n`;
   msg += `\n🙏 شکریہ! آپ کا دوبارہ خیرمقدم ہے۔`;
-  let phone = String(data.customerPhone).replace(/\D/g, '');
-  if (phone.startsWith('0')) phone = '92' + phone.substring(1);
   return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
 }
 

@@ -72,14 +72,17 @@ function SearchBox({ value, onChange, placeholder }) {
       <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} className="h-10 w-full rounded-full border border-border/70 bg-background pl-9 pr-4 text-[13px] outline-hidden focus:border-foreground/30"/>
     </div>);
 }
+/** `wide` columns are left out on phones, so the amount always fits. */
 function Table({ cols, rows, empty }) {
-    const grid = { gridTemplateColumns: cols.map(c => c.w || 'minmax(0,1fr)').join(' ') };
-    return (<div className="overflow-x-auto rounded-[1rem] border border-border/60"><div className="min-w-[560px]">
-      <div className="grid gap-3 bg-muted/30 px-4 py-2 text-[11.5px] font-medium text-muted-foreground" style={grid}>{cols.map(c => <span key={c.label} className={cn(c.right && 'text-right')}>{c.label}</span>)}</div>
-      {rows.length === 0 ? <p className="px-4 py-10 text-center text-[13px] text-muted-foreground">{empty}</p> : rows.map((r, i) => (<div key={i} className="grid items-center gap-3 border-t border-border/40 px-4 py-2.5 text-[13px]" style={grid}>
-          {r.map((cell, j) => <div key={j} className={cn('min-w-0 truncate', cols[j].right && 'text-right tabular-nums')}>{cell}</div>)}
+    const widths = (list) => list.map(c => c.w || 'minmax(0,1fr)').join(' ');
+    const style = { '--wide': widths(cols), '--phone': widths(cols.filter(c => !c.wide)) };
+    const line = 'grid gap-3 px-4 grid-cols-[var(--phone)] sm:grid-cols-[var(--wide)]';
+    return (<div className="overflow-hidden rounded-[1rem] border border-border/60" style={style}>
+      <div className={cn(line, 'bg-muted/30 py-2 text-[11.5px] font-medium text-muted-foreground')}>{cols.map(c => <span key={c.label} className={cn(c.right && 'text-right', c.wide && 'max-sm:hidden')}>{c.label}</span>)}</div>
+      {rows.length === 0 ? <p className="px-4 py-10 text-center text-[13px] text-muted-foreground">{empty}</p> : rows.map((r, i) => (<div key={i} className={cn(line, 'items-center border-t border-border/40 py-2.5 text-[13px]')}>
+          {r.map((cell, j) => <div key={j} className={cn('min-w-0 truncate', cols[j].right && 'text-right tabular-nums', cols[j].wide && 'max-sm:hidden')}>{cell}</div>)}
         </div>))}
-    </div></div>);
+    </div>);
 }
 const useDebounced = (fn, ms = 280) => {
     const t = useRef(null);
@@ -101,7 +104,7 @@ function PurchasesReport({ onClose }) {
       <div className="space-y-4">
         <Stats items={[{ label: 'Bought (shown)', value: <Money v={t.total}/> }, { label: 'Paid', value: <Money v={t.paid}/>, tone: 'good' }, { label: 'Still to pay', value: <Money v={t.due}/>, tone: t.due > 0 ? 'bad' : undefined }]}/>
         <SearchBox value={q} onChange={v => { setQ(v); search(v); }} placeholder="Search a supplier"/>
-        {loading ? <Loading /> : <Table cols={[{ label: 'Date', w: '110px' }, { label: 'Supplier', w: 'minmax(0,1.6fr)' }, { label: 'Total', right: true, w: '110px' }, { label: 'Paid', right: true, w: '110px' }, { label: 'To pay', right: true, w: '110px' }]} empty="No purchases found." rows={rows.map(p => [p.date_created ? dayjs(p.date_created).format('D MMM YYYY') : '—', <span className="font-medium">{p.vendor_name || 'Unknown'}</span>, rs(p.total), rs(p.amount_paid),
+        {loading ? <Loading /> : <Table cols={[{ label: 'Date', w: '86px' }, { label: 'Supplier', w: 'minmax(0,1.6fr)' }, { label: 'Total', right: true, wide: true, w: '110px' }, { label: 'Paid', right: true, wide: true, w: '110px' }, { label: 'To pay', right: true, w: '110px' }]} empty="No purchases found." rows={rows.map(p => [p.date_created ? dayjs(p.date_created).format('D MMM YYYY') : '—', <span className="font-medium">{p.vendor_name || 'Unknown'}</span>, rs(p.total), rs(p.amount_paid),
                 <span className={cn('font-semibold', (Number(p.balance_due) || 0) > 0.5 ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground')}>{rs(Math.max(0, Number(p.balance_due) || 0))}</span>])}/>}
       </div>
     </ReportSheet>);
@@ -123,7 +126,7 @@ function CustomersReport({ onClose }) {
       <div className="space-y-4">
         <Stats items={[{ label: 'Customers', value: rs(total || rows.length) }, { label: 'Owed in total', value: <Money v={rows.reduce((s, c) => s + Math.max(0, owe(c)), 0)}/>, tone: 'bad' }]}/>
         <SearchBox value={q} onChange={v => { setQ(v); search(v); }} placeholder="Search name or phone"/>
-        {loading ? <Loading /> : <Table cols={[{ label: 'Customer', w: 'minmax(0,1.6fr)' }, { label: 'Phone', w: '120px' }, { label: 'Bills', right: true, w: '70px' }, { label: 'Bought', right: true, w: '110px' }, { label: 'Owes', right: true, w: '110px' }]} empty="No customers found." rows={[...rows].sort((a, b) => owe(b) - owe(a)).slice(0, 60).map(c => [<span className="font-medium">{c.name}</span>, <span className="text-muted-foreground">{c.phone || '—'}</span>, rs(c.total_sales), rs(c.total_spent),
+        {loading ? <Loading /> : <Table cols={[{ label: 'Customer', w: 'minmax(0,1.6fr)' }, { label: 'Phone', wide: true, w: '120px' }, { label: 'Bills', right: true, wide: true, w: '70px' }, { label: 'Bought', right: true, wide: true, w: '110px' }, { label: 'Owes', right: true, w: '110px' }]} empty="No customers found." rows={[...rows].sort((a, b) => owe(b) - owe(a)).slice(0, 60).map(c => [<span className="font-medium">{c.name}</span>, <span className="text-muted-foreground">{c.phone || '—'}</span>, rs(c.total_sales), rs(c.total_spent),
                 <span className={cn('font-semibold', owe(c) > 0.5 ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground')}>{rs(Math.max(0, owe(c)))}</span>])}/>}
       </div>
     </ReportSheet>);
@@ -136,14 +139,15 @@ function VendorsReport({ onClose }) {
         setRows(r.data?.vendors || (Array.isArray(r.data) ? r.data : [])); }).finally(() => setLoading(false)); }, []);
     const search = useDebounced(load);
     useEffect(() => { load(''); }, [load]);
-    const sorted = [...rows].sort((a, b) => (Number(b.balance) || 0) - (Number(a.balance) || 0));
-    const due = rows.reduce((s, v) => s + Math.max(0, Number(v.balance) || 0), 0);
-    return (<ReportSheet title="Suppliers you owe" subtitle="What you still have to pay each supplier." onClose={onClose}>
+    const owe = (v) => (Number(v.balance) || 0) + (Number(v.khata_balance) || 0);
+    const sorted = [...rows].sort((a, b) => owe(b) - owe(a));
+    const due = rows.reduce((s, v) => s + Math.max(0, owe(v)), 0);
+    return (<ReportSheet title="Suppliers you owe" subtitle="What you still have to pay each supplier. Includes custom bills." onClose={onClose}>
       <div className="space-y-4">
         <Stats items={[{ label: 'Suppliers', value: rs(rows.length) }, { label: 'You owe in total', value: <Money v={due}/>, tone: due > 0 ? 'bad' : undefined }]}/>
         <SearchBox value={q} onChange={v => { setQ(v); search(v); }} placeholder="Search a supplier"/>
-        {loading ? <Loading /> : <Table cols={[{ label: 'Supplier', w: 'minmax(0,1.6fr)' }, { label: 'Phone', w: '130px' }, { label: 'Last activity', w: '120px' }, { label: 'You owe', right: true, w: '120px' }]} empty="No suppliers found." rows={sorted.map(v => [<span className="font-medium">{v.name}</span>, <span className="text-muted-foreground">{v.phone || '—'}</span>, v.last_activity ? dayjs(v.last_activity).format('D MMM YYYY') : '—',
-                <span className={cn('font-semibold', (Number(v.balance) || 0) > 0.5 ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground')}>{rs(Math.max(0, Number(v.balance) || 0))}</span>])}/>}
+        {loading ? <Loading /> : <Table cols={[{ label: 'Supplier', w: 'minmax(0,1.6fr)' }, { label: 'Phone', wide: true, w: '130px' }, { label: 'Last activity', wide: true, w: '120px' }, { label: 'You owe', right: true, w: '120px' }]} empty="No suppliers found." rows={sorted.map(v => [<span className="font-medium">{v.name}</span>, <span className="text-muted-foreground">{v.phone || '—'}</span>, v.last_activity ? dayjs(v.last_activity).format('D MMM YYYY') : '—',
+                <span className={cn('font-semibold', owe(v) > 0.5 ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground')}>{rs(Math.max(0, owe(v)))}</span>])}/>}
       </div>
     </ReportSheet>);
 }
@@ -259,7 +263,7 @@ export default function Reports() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex max-w-full overflow-x-auto rounded-full bg-muted/70 p-0.5">
+          <div className="inline-flex max-w-full overflow-x-auto rounded-full [scrollbar-width:none] bg-muted/70 p-0.5">
             {[['today', 'Today'], ['week', '7 days'], ['month', 'This month'], ['year', 'This year'], ['custom', 'Custom']].map(([k, l]) => (<button key={k} type="button" onClick={() => setPeriod(k)} className={cn('h-9 shrink-0 rounded-full px-3 text-[13px] sm:px-3.5 font-medium transition-all', period === k ? 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.1)]' : 'text-muted-foreground hover:text-foreground')}>{l}</button>))}
           </div>
           {period === 'custom' && (<>
@@ -272,7 +276,7 @@ export default function Reports() {
 
       {/* profit, step by step */}
       <section className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        {steps.map((s, i) => (<motion.div key={s.label} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04, duration: 0.45, ease: EASE }} className={cn('relative rounded-[22px] border p-5', s.strong ? 'border-foreground/80 bg-foreground text-background' : 'border-border/60 bg-card')}>
+        {steps.map((s, i) => (<motion.div key={s.label} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04, duration: 0.45, ease: EASE }} className={cn('relative rounded-[22px] border p-5', s.strong && 'max-md:col-span-2', s.strong ? 'border-foreground/80 bg-foreground text-background' : 'border-border/60 bg-card')}>
             {s.op && <span className="absolute -left-[13px] top-1/2 hidden h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full border border-border/70 bg-background text-muted-foreground md:flex"><s.op size={12} strokeWidth={2.5}/></span>}
             <p className={cn('text-[12.5px] font-medium', s.strong ? 'text-background/70' : 'text-foreground/70')}>{s.label}</p>
             <p className={cn('mt-1.5 text-[22px] font-semibold leading-tight tracking-[-0.025em]', !s.strong && s.v < 0 && 'text-rose-600 dark:text-rose-400')}>{!rep ? <span className="inline-block h-6 w-24 animate-pulse rounded-[0.25rem] bg-muted/60"/> : <Money v={s.v}/>}</p>

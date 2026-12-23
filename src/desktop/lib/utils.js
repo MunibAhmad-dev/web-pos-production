@@ -26,6 +26,9 @@ export function formatPaymentId(id, dateString) {
   return `CP-${year}${doy}-${(idStr.length > 6 ? idStr.slice(-6) : idStr) || '0'}`;
 }
 
+/** The same number for money collected on a route: RC-… */
+export const formatRecoveryRef = (id, dateString) => formatPaymentId(id, dateString).replace(/^CP-/, 'RC-');
+
 /**
  * What the customer owes: bills less write-offs, payments and the part of returns kept on account, plus
  * custom bills. The desktop window left out write-offs and cash handed back on returns, so it disagreed

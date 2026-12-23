@@ -44,11 +44,26 @@ export function Delta({ pct, versus, better = 'up' }) {
   );
 }
 
-const HUE = {
-  sky: 'bg-sky-500/10 text-sky-700 dark:text-sky-400', emerald: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-  violet: 'bg-violet-500/10 text-violet-700 dark:text-violet-400', amber: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
-  rose: 'bg-rose-500/10 text-rose-700 dark:text-rose-400',
+/* App-icon squares, as on the desktop: a soft gradient, a light top edge and a tinted glow. */
+const TINT = {
+  sky: 'from-sky-400 to-blue-600 shadow-[0_8px_18px_-8px_rgba(37,99,235,0.75)]',
+  emerald: 'from-emerald-400 to-emerald-600 shadow-[0_8px_18px_-8px_rgba(5,150,105,0.75)]',
+  rose: 'from-rose-400 to-rose-600 shadow-[0_8px_18px_-8px_rgba(225,29,72,0.7)]',
+  amber: 'from-amber-300 to-orange-500 shadow-[0_8px_18px_-8px_rgba(234,88,12,0.7)]',
+  violet: 'from-violet-400 to-indigo-600 shadow-[0_8px_18px_-8px_rgba(79,70,229,0.75)]',
+  teal: 'from-teal-300 to-teal-600 shadow-[0_8px_18px_-8px_rgba(13,148,136,0.75)]',
+  orange: 'from-orange-300 to-orange-600 shadow-[0_8px_18px_-8px_rgba(234,88,12,0.7)]',
+  cyan: 'from-cyan-300 to-sky-600 shadow-[0_8px_18px_-8px_rgba(2,132,199,0.75)]',
 };
+export function KpiIcon({ icon: Icon, hue = 'sky' }) {
+  return (
+    <span aria-hidden="true" className={cn('relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] bg-gradient-to-br text-white max-sm:h-9 max-sm:w-9', TINT[hue] || TINT.sky)}>
+      <span className="absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/30 to-transparent" />
+      <span className="absolute inset-0 rounded-[12px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)]" />
+      <Icon size={18} strokeWidth={2.1} className="relative" />
+    </span>
+  );
+}
 const TONE = { good: 'text-emerald-600 dark:text-emerald-400', bad: 'text-rose-600 dark:text-rose-400', warn: 'text-amber-700 dark:text-amber-400' };
 
 /** The one large figure at the top of a panel. It shrinks with the panel, so long amounts are never cut. */
@@ -65,39 +80,41 @@ export function Headline({ label, value, tone, pct, versus, better, hint }) {
   );
 }
 
-/** Four related numbers on one card, split by hairlines. */
+/** Four related numbers, each on its own card. */
 export function Strip({ title, sub, children, i = 0 }) {
   return (
     <section aria-label={title} className={rise} style={delay(i)}>
-      <div className="mb-2.5 flex flex-wrap items-baseline gap-x-2 px-1">
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-2 px-1">
         <h2 className="text-[14px] font-semibold">{title}</h2>
         <p className="text-[12.5px] text-muted-foreground">{sub}</p>
       </div>
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[20px] border border-border/60 bg-border/60 shadow-[0_1px_2px_rgba(0,0,0,0.03)] xl:grid-cols-4">{children}</div>
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">{children}</div>
     </section>
   );
 }
 
 /** One number in a Strip, in plain words. Opens the page behind it. */
-export function Stat({ label, hint, value, count = false, icon: Icon, hue = 'sky', tone, to, pct, versus, better }) {
+export function Stat({ label, hint, value, count = false, icon, hue, tone, to, pct, versus, better }) {
+  const compared = pct != null && Number.isFinite(pct);
   return (
-    <Link to={to} className="group @container flex min-w-0 flex-col bg-card p-4 outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_3%)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:p-5">
-      <span className="flex min-h-7 items-center gap-2.5">
-        <span className={cn('hidden h-7 w-7 shrink-0 items-center justify-center rounded-[9px] sm:flex', HUE[hue])}><Icon size={15} strokeWidth={2} aria-hidden="true" /></span>
-        <span className="min-w-0 flex-1 text-[13px] font-medium leading-tight text-foreground/75">{label}</span>
-        <Delta pct={pct} versus={versus} better={better} />
+    <Link to={to} className="group @container flex min-w-0 flex-col rounded-[22px] border border-border/60 bg-card p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none transition-all duration-300 hover:-translate-y-0.5 hover:border-foreground/15 hover:shadow-[0_18px_40px_-28px_rgba(0,0,0,0.35)] focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transform-none sm:p-5">
+      <span className="flex items-start justify-between gap-2">
+        <KpiIcon icon={icon} hue={hue} />
+        {compared ? <Delta pct={pct} versus={versus} better={better} />
+          : <ChevronRight size={15} aria-hidden="true" className="mt-1 text-muted-foreground/50 transition group-hover:translate-x-0.5 group-hover:text-muted-foreground" />}
       </span>
-      <span className={cn('mt-3 block text-[clamp(17px,12.5cqw,25px)] font-semibold leading-tight tracking-[-0.03em]', TONE[tone])}>
+      <span className="mt-4 block text-[13px] font-medium text-foreground/70">{label}</span>
+      <span className={cn('mt-1 block text-[clamp(17px,13cqw,27px)] font-semibold leading-tight tracking-[-0.03em]', TONE[tone])}>
         {count ? <span className="tabular-nums">{Number(value).toLocaleString('en-PK')}</span> : <Rs value={value} />}
       </span>
-      <span className="mt-1 block text-[12px] leading-snug text-muted-foreground">{hint}</span>
+      <span className="mt-1.5 block text-[12px] leading-snug text-muted-foreground">{hint}</span>
     </Link>
   );
 }
 
 export function Panel({ children, className, i = 12 }) {
   return (
-    <section style={delay(i)} className={cn(rise, 'min-w-0 rounded-[20px] border border-border/60 bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)]', className)}>
+    <section style={delay(i)} className={cn(rise, 'min-w-0 rounded-[24px] border border-border/60 bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)]', className)}>
       {children}
     </section>
   );

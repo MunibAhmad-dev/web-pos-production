@@ -15,7 +15,7 @@ import { useStoreFeatures } from '@/hooks/useStoreFeatures';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const money = (n) => Math.abs(Math.round(Number(n) || 0)).toLocaleString('en-PK');
-const pct = (part, whole) => (whole > 0 ? Math.round((Math.max(0, part) / whole) * 100) : 0);
+const pct = (part, whole) => (whole > 0 ? Math.min(100, Math.round((Math.max(0, part) / whole) * 100)) : 0);
 const EASE = [0.22, 1, 0.36, 1];
 const rise = { hidden: { opacity: 0, y: 12 }, show: (i = 0) => ({ opacity: 1, y: 0, transition: { duration: 0.5, ease: EASE, delay: i * 0.05 } }) };
 
@@ -149,7 +149,7 @@ export default function BalanceSheet() {
     // These books always balance; the real warning sign is owing more than you own.
     const isBalanced = data ? totalEquity >= 0 : false;
     const currentRatio = totalLiabilities > 0 ? totalCurrentAssets / totalLiabilities : null;
-    const profitMargin = data && data.revenue > 0 ? (data.netProfit / data.revenue) * 100 : null;
+    const profitMargin = data && data.revenue > 0 ? Math.round((data.netProfit / data.revenue) * 1000) / 10 : null;
     const workingCapital = totalCurrentAssets - totalLiabilities;
     // Meaningless (and misleadingly 'low risk') when equity is zero or negative.
     const debtToEquity = totalEquity > 0 ? totalLiabilities / totalEquity : null;
@@ -171,7 +171,7 @@ export default function BalanceSheet() {
         if (appliedRange === 'year')
             return `year ${dayjs().year()}`;
         if (appliedRange === 'custom' && appliedCustomFrom && appliedCustomTo)
-            return `${dayjs(appliedCustomFrom).format('D MMM YYYY')} — ${dayjs(appliedCustomTo).format('D MMM YYYY')}`;
+            return `${dayjs(appliedCustomFrom).format('D MMM YYYY')} to ${dayjs(appliedCustomTo).format('D MMM YYYY')}`;
         return 'all time';
     }, [appliedRange, appliedCustomFrom, appliedCustomTo]);
 
@@ -411,8 +411,9 @@ export default function BalanceSheet() {
                 return;
             }
             const rows = res.data.rows || [];
+            const earlier = res.data.earlier || []; // goods returned now from bills of an earlier period
             const seller = res.data.seller || {};
-            if (rows.length === 0) {
+            if (rows.length === 0 && earlier.length === 0) {
                 addNotification('No Sales', 'No taxable sales found in the selected period.', 'warning');
                 return;
             }
@@ -435,7 +436,7 @@ export default function BalanceSheet() {
                 invoiceSet.add(row.sale_id);
                 const qty = Number(row.quantity) || 0;
                 const unitPrice = Number(row.price) || 0;
-                const gross = unitPrice * qty; // amount charged for this line
+                const gross = Number(row.amount) || 0; // what the customer paid for this line: bill discount and returned goods taken off
                 let valueExcl, salesTax, rateExcl;
                 if (pricesIncludeTax) {
                     valueExcl = gross / (1 + rate / 100);
@@ -465,6 +466,14 @@ export default function BalanceSheet() {
                     row.product_name, row.unit || '', qty,
                     r2(rateExcl), r2(valueExcl), rate, r2(salesTax), r2(furtherTax), r2(valueIncl),
                 ];
+            });
+
+            // Tax to take back on goods returned in this period from bills that an earlier report already covered.
+            const split = (gross) => { const excl = pricesIncludeTax ? gross / (1 + rate / 100) : gross; const st = pricesIncludeTax ? gross - excl : gross * (rate / 100); return { excl, st }; };
+            let backExcl = 0, backTax = 0;
+            const earlierRows = earlier.map((x, i) => {
+                const { excl, st } = split(Number(x.amount) || 0); backExcl += excl; backTax += st;
+                return [i + 1, x.invoice, dayjs(x.date).format('DD-MM-YYYY'), dayjs(x.returned_on).format('DD-MM-YYYY'), x.customer_name, x.product_name, x.unit || '', Number(x.quantity) || 0, r2(excl), r2(st), r2(excl + st)];
             });
 
             const header = [
@@ -529,12 +538,29 @@ export default function BalanceSheet() {
                 ['Further Tax (4%)', r2(tFurther)],
                 ['Total Value (Incl. Tax)', r2(tIncl)],
                 [],
+                ['Already taken off: discounts given on bills', r2(Number(res.data.discounts) || 0)],
+                ['Already taken off: goods returned from these bills', r2(Number(res.data.returns) || 0)],
+                ...(earlierRows.length ? [
+                  ['Goods returned from earlier bills (excl. tax)', r2(-backExcl)],
+                  [`Sales tax on those returns (${rate}%)`, r2(-backTax)],
+                  ['Output Sales Tax after those returns', r2(tTax - backTax)],
+                ] : []),
+                [],
                 ['Note', 'HS Code, Buyer STRN/NTN and CNIC are blank where the POS does not capture them — fill before filing on IRIS.'],
                 ['Note', 'Dates use DD-MM-YYYY and amounts carry no thousands separators, per FBR upload requirements.'],
             ];
             const ws2 = XLSX.utils.aoa_to_sheet(summary);
             ws2['!cols'] = [{ wch: 36 }, { wch: 60 }];
             XLSX.utils.book_append_sheet(wb, ws2, 'Summary');
+            if (earlierRows.length) {
+              const ws3 = XLSX.utils.aoa_to_sheet([
+                ['Goods returned in this period from bills made before it'], ['The sheet of sales does not include these. Report them as credit notes.'], [],
+                ['Sr.', 'Invoice No', 'Invoice Date', 'Returned On', 'Buyer Name', 'Product Description', 'UoM', 'Quantity', 'Value Excl. Tax (Rs.)', 'Sales Tax (Rs.)', 'Value Incl. Tax (Rs.)'],
+                ...earlierRows,
+              ]);
+              ws3['!cols'] = [{ wch: 5 }, { wch: 22 }, { wch: 13 }, { wch: 13 }, { wch: 24 }, { wch: 30 }, { wch: 8 }, { wch: 9 }, { wch: 18 }, { wch: 14 }, { wch: 18 }];
+              XLSX.utils.book_append_sheet(wb, ws3, 'Returns of earlier bills');
+            }
 
             download(XLSX.write(wb, { bookType: 'xlsx', type: 'array' }), `sales-tax-${taxFrom}_to_${taxTo}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 
@@ -562,11 +588,11 @@ export default function BalanceSheet() {
     // ── Render ─────────────────────────────────────────────────────────────────
     const assets = totalCurrentAssets;
     const comp = [
-        { key: 'cash', label: 'Cash & bank', value: Math.max(0, cashTotal), cls: 'bg-foreground' },
-        { key: 'recv', label: 'Customer dues', value: Math.max(0, data.receivables), cls: 'bg-foreground/55' },
-        { key: 'stock', label: 'Stock at cost', value: Math.max(0, data.inventoryValue), cls: 'bg-foreground/25' },
+        { key: 'cash', label: 'Cash & bank', value: cashTotal, cls: 'bg-foreground' },
+        { key: 'recv', label: 'Customer dues', value: data.receivables, cls: 'bg-foreground/55' },
+        { key: 'stock', label: 'Stock at cost', value: data.inventoryValue, cls: 'bg-foreground/25' },
     ];
-    const compTotal = comp.reduce((s, c) => s + c.value, 0) || 1;
+    const compTotal = comp.reduce((s, c) => s + Math.max(0, c.value), 0) || 1;
     const owePct = assets > 0 ? Math.min(100, (totalLiabilities / assets) * 100) : (totalLiabilities > 0 ? 100 : 0);
     const grossMargin = data.revenue > 0 ? (grossProfit / data.revenue) * 100 : null;
     const wfMax = Math.max(data.revenue, data.cogs, Math.abs(grossProfit), data.expenses, Math.abs(data.netProfit), 1);
@@ -636,12 +662,12 @@ export default function BalanceSheet() {
             </p>
           </div>
 
-          <div className="flex w-full flex-col items-start gap-3 sm:w-auto sm:items-end">
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setShowZakat(true)} className="h-10 rounded-full border border-border/70 px-4 text-[13.5px] font-medium hover:bg-muted inline-flex items-center gap-2">
+          <div className="flex w-full flex-col items-start gap-3 sm:ml-auto sm:w-auto sm:items-end">
+            <div className="flex max-w-full flex-wrap items-center gap-2">
+              <button type="button" onClick={() => setShowZakat(true)} className="h-10 whitespace-nowrap rounded-full border border-border/70 px-4 text-[13.5px] font-medium hover:bg-muted inline-flex items-center gap-2">
                 <Moon size={15}/> Zakat
               </button>
-              {fbrEnabled && (<button type="button" onClick={() => setShowTaxExport(true)} className="h-10 rounded-full border border-border/70 px-4 text-[13.5px] font-medium hover:bg-muted inline-flex items-center gap-2">
+              {fbrEnabled && (<button type="button" onClick={() => setShowTaxExport(true)} className="h-10 whitespace-nowrap rounded-full border border-border/70 px-4 text-[13.5px] font-medium hover:bg-muted inline-flex items-center gap-2">
                   <ReceiptText size={15}/> Sales tax
                 </button>)}
               <DropdownMenu>
@@ -667,7 +693,7 @@ export default function BalanceSheet() {
                   <DatePickerInput className="h-8 w-[150px] rounded-full text-[12.5px]" value={customTo} min={customFrom || undefined} onChange={setCustomTo} placeholder="To" clearable={false} align="end"/>
                   <button type="button" disabled={!customFrom || !customTo} onClick={() => { setAppliedRange('custom'); setAppliedCustomFrom(customFrom); setAppliedCustomTo(customTo); }} className="h-8 rounded-full bg-foreground px-3.5 text-[12.5px] font-semibold text-background disabled:opacity-40">Apply</button>
                 </>)}
-              <div className="inline-flex max-w-full overflow-x-auto rounded-full bg-muted/70 p-0.5">
+              <div className="inline-flex max-w-full overflow-x-auto rounded-full [scrollbar-width:none] bg-muted/70 p-0.5">
                 {PERIODS.map(p => (<button key={p.key} type="button" onClick={() => pickPeriod(p.key)} className={cn('h-8 shrink-0 rounded-full px-3 text-[12.5px] font-medium transition-all sm:px-3.5', range === p.key ? 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)]' : 'text-muted-foreground hover:text-foreground')}>
                     {p.label}
                   </button>))}
@@ -679,7 +705,7 @@ export default function BalanceSheet() {
         {/* composition */}
         <div className="mt-8">
           <div className="flex h-3 w-full gap-[3px] overflow-hidden rounded-full">
-            {comp.map(c => (<motion.div key={c.key} className={cn('h-full first:rounded-l-full last:rounded-r-full', c.cls)} initial={{ width: 0 }} animate={{ width: `${(c.value / compTotal) * 100}%` }} transition={{ duration: 0.9, ease: EASE }}/>))}
+            {comp.map(c => (<motion.div key={c.key} className={cn('h-full first:rounded-l-full last:rounded-r-full', c.cls)} initial={{ width: 0 }} animate={{ width: `${(Math.max(0, c.value) / compTotal) * 100}%` }} transition={{ duration: 0.9, ease: EASE }}/>))}
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-transparent">
             <motion.div className="h-full rounded-full bg-rose-500/70" initial={{ width: 0 }} animate={{ width: `${owePct}%` }} transition={{ duration: 0.9, ease: EASE, delay: 0.1 }}/>
@@ -687,7 +713,7 @@ export default function BalanceSheet() {
           <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-[12.5px]">
             {comp.map(c => (<span key={c.key} className="flex items-center gap-2 text-muted-foreground">
                 <span className={cn('h-2 w-2 rounded-full', c.cls)}/> {c.label}
-                <span className="font-semibold text-foreground tabular-nums">Rs {money(c.value)}</span>
+                <span className="font-semibold text-foreground tabular-nums">{c.value < 0 && '−'}Rs {money(c.value)}</span>
               </span>))}
             <span className="flex items-center gap-2 text-muted-foreground">
               <span className="h-2 w-2 rounded-full bg-rose-500/70"/> Owed to vendors
@@ -811,7 +837,7 @@ export default function BalanceSheet() {
               <div className="mt-5 space-y-3">
                 {data.paymentStats.map((s, i) => (<div key={s.payment_method} className="flex items-center gap-3">
                     <span className={cn('h-2.5 w-2.5 shrink-0 rounded-full', methodShade[i % methodShade.length])}/>
-                    <span className="flex-1 truncate text-[13.5px] font-medium capitalize">{s.payment_method || 'Other'}</span>
+                    <span className="flex-1 truncate text-[13.5px] font-medium">{s.payment_method || 'Other'}</span>
                     <span className="text-[12px] text-muted-foreground tabular-nums">{s.count} · {pct(s.revenue, payTotal)}%</span>
                     <span className="w-28 text-right text-[13.5px] font-semibold tabular-nums">Rs {money(s.revenue)}</span>
                   </div>))}

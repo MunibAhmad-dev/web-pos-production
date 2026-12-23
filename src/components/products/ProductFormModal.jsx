@@ -5,6 +5,10 @@ import { DatePicker } from '@/components/form/date-picker';
 import { Switch } from '@/components/ui/switch';
 import { Segments } from '@/components/invoices/parts';
 import { rs2, pluralWord } from '@/components/sales/pos/lines';
+import Batches, { BatchFields } from '@/components/pharmacy/Batches';
+import { batchesFromStock, firstBatch, repriceLots } from '@/desktop/pharmacy';
+import { ready } from '@/desktop/records';
+import { parseGs1 } from '@/desktop/lib/gs1';
 import { useDataStore } from '@/store/dataStore';
 import { useToast } from '@/context/ToastContext';
 import { localStamp } from '@/lib/customerAccount';
@@ -80,7 +84,7 @@ const joinStock = ([a, b], mode, per) => {
 };
 
 function ProductForm({ product, modules, categories, vendors, products, cartonsFirst, onClose, onSaved }) {
-  const { pushEntity } = useDataStore();
+  const { pushBatch, nextId, list } = useDataStore();
   const { showToast } = useToast();
   const editing = product.id != null;
   const wholesaleOn = !!modules.wholesale_module_enabled;
@@ -93,14 +97,28 @@ function ProductForm({ product, modules, categories, vendors, products, cartonsF
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [more, setMore] = useState(() => !!(product.vendor_id || product.barcode2 || product.urdu_name || product.description || product.metadata?.customFields?.length));
+  // Medicines: stock is counted in batches, each with its own expiry date
+  const medicine = !!modules.pharmacy_module_enabled && !!f.is_pharmacy;
+  const live = editing ? products.find((p) => String(p.id) === String(product.id)) || product : product;
+  const hasLots = editing && list('product_batch').some((l) => String(l.product_id) === String(product.id));
+  const [first, setFirst] = useState(() => ({ no: '', expiry: String(product.expiry_date || '').slice(0, 10), barcode: '' }));
   const nameRef = useRef(null); const priceRef = useRef(null); const cartonRef = useRef(null);
 
   const set = (k) => (v) => { setF((p) => ({ ...p, [k]: v?.target ? v.target.value : v })); setErrors((e) => (e[k] ? { ...e, [k]: null } : e)); };
 
+  /** The square code on a medicine pack holds the product code, the batch and the expiry date. */
+  const code = (v) => (v?.target ? v.target.value : v);
+  const setBarcode = (e) => {
+    const pack = parseGs1(code(e)); if (!pack?.gtin) { set('barcode')(code(e)); return; }
+    set('barcode')(pack.gtin.replace(/^0+(?=\d{13}$)/, '')); setFirst((b) => ({ ...b, no: pack.batch || b.no, expiry: pack.expiry || b.expiry })); setErrors((x) => ({ ...x, first: null }));
+    if (!editing && pack.batch && pack.expiry) set('is_pharmacy')(true); // packs that carry a batch and a date are medicines
+  };
+  const setBatch = ({ gtin, ...next }) => { setFirst(next); setErrors((x) => ({ ...x, first: null })); if (gtin && !f.barcode) set('barcode')(gtin.replace(/^0+(?=\d{13}$)/, '')); };
+
   const cost = pnum(f.purchase_price); const price = pnum(f.price);
   const per = Math.trunc(pnum(f.carton_qty)); const pcs = Math.trunc(pnum(f.box_qty));
   // Always what will be saved, also after switching between pieces and cartons
-  const stock = typedStock || splitStock({ stock: product.stock, carton_qty: per }, mode);
+  const stock = (!hasLots && typedStock) || splitStock({ stock: hasLots ? live.stock : product.stock, carton_qty: per }, mode);
   const setPart = (i) => (v) => setTypedStock(i ? [stock[0], v] : [v, stock[1]]);
   const each = price - cost; const pct = price > 0 && cost > 0 ? (each / price) * 100 : null;
   const unitWord = { gram: 'per kg', kg: 'per kg', carton: 'per carton', unit: '' }[mode];
@@ -130,18 +148,19 @@ function ProductForm({ product, modules, categories, vendors, products, cartonsF
     if (!String(f.name || '').trim()) wrong.name = 'Give the product a name';
     if (byCarton && !weighed && per <= 0) wrong.carton_qty = 'How many boxes are in one carton?';
     if (!(price > 0)) wrong.price = 'Enter a selling price';
+    if (medicine && !hasLots && !(editing && product.is_pharmacy) && joinStock(stock, mode, per) > 0 && !first.expiry) wrong.first = 'Pick the expiry date on the pack';
     setErrors(wrong);
-    if (Object.keys(wrong).length) { (wrong.name ? nameRef : wrong.carton_qty ? cartonRef : priceRef).current?.focus(); return; }
+    if (Object.keys(wrong).length) { if (wrong.first && Object.keys(wrong).length === 1) document.getElementById('first-batch')?.scrollIntoView({ block: 'center' }); else (wrong.name ? nameRef : wrong.carton_qty ? cartonRef : priceRef).current?.focus(); return; }
     setSaving(true);
     // A sale may have moved the stock while this window was open, so start from the product as it is now
     const now = localStamp(); const latest = editing ? products.find((p) => String(p.id) === String(product.id)) || product : null;
     const text = (v) => String(v || '').trim(); const opt = (v) => (v != null && v !== '' ? Number(v) : null);
     const data = {
       name: text(f.name), price, purchase_price: cost,
-      stock: editing && !typedStock ? pnum(latest.stock) : joinStock(stock, mode, per),
+      stock: editing && (hasLots || !typedStock) ? pnum(latest.stock) : joinStock(stock, mode, per),
       category: text(f.category), barcode: text(f.barcode), barcode2: text(f.barcode2), unit: text(f.unit), description: text(f.description),
       vendor_id: f.vendor_id || null, metadata: f.metadata || {}, urdu_name: text(f.urdu_name) || null,
-      is_bakery: f.is_bakery ? 1 : 0, expiry_date: f.expiry_date || null, production_date: f.production_date || null, weight_value: opt(f.weight_value), unit_type: f.unit_type || 'piece',
+      is_bakery: f.is_bakery ? 1 : 0, expiry_date: (hasLots ? latest.expiry_date : medicine ? first.expiry : f.expiry_date) || null, production_date: f.production_date || null, weight_value: opt(f.weight_value), unit_type: f.unit_type || 'piece',
       price_per_kg: opt(f.price_per_kg), auto_price_by_weight: f.auto_price_by_weight ? 1 : 0,
       is_dry_fruit: f.is_dry_fruit ? 1 : 0, quality_grade: f.quality_grade || null, country_of_origin: f.country_of_origin || null, dry_fruit_category: f.dry_fruit_category || null,
       // With cartons switched off for the shop these are left exactly as they were
@@ -151,15 +170,20 @@ function ProductForm({ product, modules, categories, vendors, products, cartonsF
       is_pharmacy: f.is_pharmacy ? 1 : 0, generic_name: f.generic_name || null, strength: f.strength || null, medicine_type: f.medicine_type || null, manufacturer: f.manufacturer || null, requires_prescription: f.requires_prescription ? 1 : 0,
     };
     try {
-      if (editing) await pushEntity('product', 'update', { ...latest, ...data, id: product.id, updated_at: now });
-      else await pushEntity('product', 'create', { ...data, created_at: now, updated_at: now });
-      showToast(editing ? 'Product updated' : 'Product added');
+      const saved = editing ? { ...latest, ...data, id: product.id, updated_at: now } : { ...data, id: nextId(), created_at: now, updated_at: now };
+      let lots = editing && hasLots ? repriceLots(product.id, latest.price, saved.price) : [];
+      if (medicine && !hasLots && data.stock > 0 && (first.expiry || !editing)) {
+        if (editing) { await ready(); lots = batchesFromStock(saved, first, now); } else lots = firstBatch(saved, first, now);
+      }
+      await pushBatch([{ entityType: 'product', operation: editing ? 'update' : 'create', payload: saved }, ...lots]);
+      const priced = hasLots ? lots.length : 0;
+      showToast(!editing ? 'Product added' : priced ? `Product updated. ${priced === 1 ? 'One batch' : `${priced} batches`} at the old price now sell${priced === 1 ? 's' : ''} at ${rs2(price)}.` : 'Product updated');
       onSaved?.(); onClose();
     } catch (err) { showToast(err?.message || 'Could not save the product', 'error'); setSaving(false); }
   };
 
   const date = (k) => <DatePicker value={f[k] || ''} onChange={set(k)} className="h-11 rounded-[14px] bg-background text-[14.5px]" />;
-  const stockHint = editing && pnum(product.stock) < 0 && !typedStock ? 'More were sold than you had. Enter what is on the shelf now.' : undefined;
+  const stockHint = hasLots ? 'This is what its batches hold. Change it under Batches.' : editing && pnum(product.stock) < 0 && !typedStock ? 'More were sold than you had. Enter what is on the shelf now.' : undefined;
 
   return (
     <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
@@ -206,17 +230,17 @@ function ProductForm({ product, modules, categories, vendors, products, cartonsF
 
         <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           {mode === 'carton' ? <>
-            <Field label={editing ? 'Cartons in stock' : 'Cartons you have now'} hint={stockHint}><Num minus value={stock[0]} onChange={setPart(0)} placeholder="0" disabled={saving} /></Field>
-            <Field label="and loose boxes"><Num minus value={stock[1]} onChange={setPart(1)} placeholder="0" disabled={saving} /></Field>
+            <Field label={editing ? 'Cartons in stock' : 'Cartons you have now'} hint={stockHint}><Num minus value={stock[0]} onChange={setPart(0)} placeholder="0" disabled={saving || hasLots} /></Field>
+            <Field label="and loose boxes"><Num minus value={stock[1]} onChange={setPart(1)} placeholder="0" disabled={saving || hasLots} /></Field>
           </> : <>
-            <Field label={editing ? 'In stock' : 'How many you have now'} hint={stockHint}><Num minus tail={mode === 'unit' ? (f.unit && f.unit !== 'pcs' ? f.unit : undefined) : 'kg'} value={stock[0]} onChange={setPart(0)} placeholder="0" disabled={saving} /></Field>
+            <Field label={editing ? 'In stock' : 'How many you have now'} hint={stockHint}><Num minus tail={mode === 'unit' ? (f.unit && f.unit !== 'pcs' ? f.unit : undefined) : 'kg'} value={stock[0]} onChange={setPart(0)} placeholder="0" disabled={saving || hasLots} /></Field>
             {weighed ? <span /> : <Field label="Unit"><Pick blank="Not set" options={withOwn(UNITS, f.unit)} value={f.unit || ''} onChange={set('unit')} disabled={saving} /></Field>}
           </>}
           <Field label="Category"><Text value={f.category || ''} onChange={set('category')} placeholder="e.g. Grocery" list="product-categories" disabled={saving} /></Field>
           <datalist id="product-categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
           <Field label="Barcode" hint={twin.code ? `“${twin.code.name}” already has this barcode.` : undefined}>
             {/* A scanner presses Enter after the code; that shouldn't save the product half-way */}
-            <Text value={f.barcode || ''} onChange={set('barcode')} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} placeholder="Scan or type" disabled={saving} />
+            <Text value={f.barcode || ''} onChange={modules.pharmacy_module_enabled ? setBarcode : set('barcode')} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} placeholder="Scan or type" disabled={saving} />
           </Field>
         </div>
 
@@ -226,10 +250,16 @@ function ProductForm({ product, modules, categories, vendors, products, cartonsF
             <Field label="Strength"><Text value={f.strength || ''} onChange={set('strength')} placeholder="e.g. 500mg" /></Field>
             <Field label="Type"><Pick blank="Not set" options={withOwn(MEDICINE, f.medicine_type)} value={f.medicine_type || ''} onChange={set('medicine_type')} /></Field>
             <Field label="Made by"><Text value={f.manufacturer || ''} onChange={set('manufacturer')} placeholder="e.g. GSK" /></Field>
-            <Field label="Expires">{date('expiry_date')}</Field>
             <Check label="Needs a prescription" checked={!!f.requires_prescription} onChange={set('requires_prescription')} className="self-end" />
+            {!hasLots && (joinStock(stock, mode, per) > 0 ? (
+              <div id="first-batch" className="grid gap-x-3 gap-y-4 border-t border-border/60 pt-4 sm:col-span-2 sm:grid-cols-2">
+                <p className="text-[13px] text-muted-foreground sm:col-span-2">{editing ? 'The stock you have goes in as its first batch.' : 'What you have now goes in as its first batch.'} The sales screen sells the next batch to expire first, and never an expired one.</p>
+                <BatchFields value={first} onChange={setBatch} errors={{ expiry: errors.first }} />
+              </div>
+            ) : <p className="self-center text-[13px] text-muted-foreground">When stock comes in, add its batch and expiry date with it.</p>)}
           </Extra>
         )}
+        {hasLots && <div className="rounded-[18px] border border-border p-4"><Batches product={live} /></div>}
         {modules.bakery_module_enabled && (
           <Extra title="This is a bakery item" on={!!f.is_bakery} onToggle={set('is_bakery')}>
             <Field label="Sold by"><Pick options={withOwn([['piece', 'Piece'], ['gram', 'Weight (stock in kg)'], ['kg', 'Whole kg'], ['tray', 'Tray']], ['piece', 'gram', 'kg', 'tray'].includes(f.unit_type || 'piece') ? null : f.unit_type)} value={f.unit_type || 'piece'} onChange={set('unit_type')} /></Field>

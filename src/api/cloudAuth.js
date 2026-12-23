@@ -29,10 +29,11 @@ export async function registerShop({ mobile, password, businessName, ownerName, 
     address,
     email,
     mode: 'register',
+    client: 'web',
   });
   if (!data.success) throw new Error(data.error || 'Registration failed');
 
-  localStorage.setItem(API_KEY, data.api_key);
+  localStorage.setItem(API_KEY, data.web_token || data.api_key); // a sign-in that expires; servers not yet updated send the shop's key
   return saveSession({
     instance_id: data.instance_id,
     store_name: businessName || '',
@@ -54,6 +55,7 @@ export async function loginShop({ mobile, password }) {
     mobile,
     password,
     mode: 'signin',
+    client: 'web',
   });
   if (!data.success) throw new Error(data.error || 'Login failed');
 
@@ -63,7 +65,7 @@ export async function loginShop({ mobile, password }) {
     throw new Error('No account found for this mobile number. Please register your store first.');
   }
 
-  localStorage.setItem(API_KEY, data.api_key);
+  localStorage.setItem(API_KEY, data.web_token || data.api_key); // a sign-in that expires; servers not yet updated send the shop's key
   return saveSession({
     instance_id: data.instance_id,
     store_name: data.store_name || '',
@@ -84,6 +86,7 @@ export async function checkApprovalStatus(instanceId) {
 /** Refreshes approval/license/block status for the logged-in instance. */
 export async function fetchInstanceStatus() {
   const { data } = await cloudApi.get('/instances/status');
+  if (data.web_token && hasApiKey()) localStorage.setItem(API_KEY, data.web_token); // renewed about once a day
   const session = getSession();
   if (session) {
     saveSession({
@@ -91,9 +94,9 @@ export async function fetchInstanceStatus() {
       approval_status: data.approval_status,
       store_name: data.store_name || session.store_name,
       cloud_blocked: data.cloud_blocked ?? session.cloud_blocked,
-      days_remaining: data.days_remaining ?? session.days_remaining,
       license_plan: data.license_plan ?? session.license_plan,
       license_expiry: data.license_expiry !== undefined ? data.license_expiry : session.license_expiry,
+      license_revoked: data.license_revoked ?? session.license_revoked,
     });
   }
   return data;
@@ -105,7 +108,7 @@ export async function fetchInstanceStatus() {
  * so the next account never sees anything from this one. A list of keys to delete always fell
  * behind as features added new keys; keeping a short allow-list doesn't.
  */
-const DEVICE_PREF_KEYS = new Set(['theme', 'sidebar_collapsed', 'pos_nav_closed_groups', 'pos_product_view']);
+const DEVICE_PREF_KEYS = new Set(['theme', 'last_mobile', 'sidebar_collapsed', 'pos_nav_closed_groups', 'pos_product_view']);
 
 export function logoutShop() {
   try { sessionStorage.removeItem('web_pos_user'); } catch { /* ignore */ }

@@ -13,7 +13,7 @@
  */
 
 const DB_NAME    = 'osatech_pos';
-export const DB_VERSION = 8; // 5: adds settings + product_batch stores · 6: activity_log · 7: vendor_cheque · 8: route book + customer history
+export const DB_VERSION = 9; // 5: adds settings + product_batch stores · 6: activity_log · 7: vendor_cheque · 8: route book + customer history · 9: distribution
 
 export const WINDOW_DAYS = 60;
 
@@ -52,6 +52,8 @@ export const ALL_IDB_TYPES = [
   'vendor_cheque',
   // Route book (customer areas and who is in each) and the customer/vendor history log.
   'customer_location', 'customer_location_member', 'entity_history',
+  // Distribution module
+  'dms_company', 'dms_order', 'dms_recovery', 'dms_partnership', 'dms_partner_drawing', 'customer_product_price',
 ];
 
 // ── DB lifecycle ──────────────────────────────────────────────────────────────

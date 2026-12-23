@@ -14,10 +14,10 @@ export const TILL = 'bg-[radial-gradient(120%_140%_at_100%_0%,#2b4f96_0%,#16284f
 const n0 = (n) => rs2(n).slice(3);
 
 export default function OrderPanel({
-  cart, lastTouched, onChangeLine, onRemoveLine, onClear,
+  cart, lastTouched, onChangeLine, onRemoveLine, onBatch, onClear,
   customers, balances, customerId, onCustomer, onNewCustomer,
   discount, onDiscount, discountType, onDiscountType,
-  payMethod, onPayMethod, subtotal, discountAmount, total, onPay,
+  payMethod, onPayMethod, itemCount, subtotal, discountAmount, total, onPay,
 }) {
   const listRef = useRef(null);
   // Keep the line you just added or changed in sight on a long bill.
@@ -35,7 +35,7 @@ export default function OrderPanel({
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center justify-between px-5 pb-2.5 pt-4">
         <p className="text-[15px] font-semibold tracking-tight">
-          Current sale{!empty && <span className="ml-2 text-[13px] font-normal text-muted-foreground">{cart.length} {cart.length === 1 ? 'product' : 'products'}</span>}
+          Current sale{!empty && <span className="ml-2 text-[13px] font-normal text-muted-foreground">{itemCount} {itemCount === 1 ? 'product' : 'products'}</span>}
         </p>
         {!empty && (
           <button type="button" onClick={onClear} className="-mr-2 h-8 rounded-full px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-400">Clear</button>
@@ -45,7 +45,7 @@ export default function OrderPanel({
         <CustomerPicker customers={customers} balances={balances} value={customerId} onChange={onCustomer} onNew={onNewCustomer} needed={payMethod === 'udhaar'} />
       </div>
 
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3.5 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3.5">
         {empty ? (
           <div className="flex h-full min-h-[140px] flex-col items-center justify-center py-6 text-center">
             <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-[18px] bg-muted text-muted-foreground"><ScanBarcode size={24} strokeWidth={1.7} /></span>
@@ -53,7 +53,7 @@ export default function OrderPanel({
             <p className="mt-1 max-w-[220px] text-[13px] text-muted-foreground">Tap a product or scan its barcode.</p>
           </div>
         ) : (
-          <ul>{cart.map((l) => <CartLine key={l.key} line={l} onChange={onChangeLine} onRemove={onRemoveLine} />)}</ul>
+          <ul>{cart.map((l) => <CartLine key={l.key} line={l} onChange={onChangeLine} onRemove={onRemoveLine} onBatch={onBatch} />)}</ul>
         )}
       </div>
 

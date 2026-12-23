@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { rs2 } from '@/components/sales/pos/lines';
 import { useDataStore } from '@/store/dataStore';
 import { useToast } from '@/context/ToastContext';
+import { repriceLots, wholeStockEvents } from '@/desktop/pharmacy';
 import { localStamp } from '@/lib/customerAccount';
 import { cn } from '@/lib/utils';
 import { pnum } from './info';
@@ -81,12 +82,16 @@ function Importer({ products, wholesaleOn, onClose, onBusy }) {
             ...(r.piece_name && { piece_name: r.piece_name }), ...(r.wholesale_price > 0 && { wholesale_price: r.wholesale_price }),
           };
           const moved = Math.round((stock - was) * 1000) / 1000;
+          const lots = moved ? await wholeStockEvents(p.id, moved, stamp, { price: next.price, purchase_price: next.purchase_price }) : null; // a medicine's batches follow its stock
           if (moved) {
             await pushBatch([
               { entityType: 'stock_adjustment', operation: 'create', payload: { product_id: p.id, quantity: moved, type: stockMode === 'add' ? 'Received' : 'Correction', reason: stockMode === 'add' ? 'Excel import (added)' : 'Excel import (set to file)', date_created: stamp, created_at: stamp } },
-              { entityType: 'product', operation: 'update', payload: next },
+              ...(lots || []).filter((e) => e.entityType !== 'product'),
+              { entityType: 'product', operation: 'update', payload: { ...next, ...(lots && { expiry_date: lots.find((e) => e.entityType === 'product')?.payload.expiry_date ?? next.expiry_date }) } },
             ]);
           } else await pushEntity('product', 'update', next);
+          const priced = repriceLots(p.id, p.price, next.price);
+          if (priced.length) await pushBatch(priced);
         } else {
           await pushEntity('product', 'create', {
             name: r.name, price: r.price, purchase_price: r.purchase_price, stock: r.stock, category: r.category, barcode: r.barcode, unit: r.unit,

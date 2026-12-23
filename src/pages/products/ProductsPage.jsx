@@ -4,6 +4,8 @@ import { ArrowDownWideNarrow, Check, ChevronDown, Download, FileSpreadsheet, Pac
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { expiryState, groupLots, isMedicine, readPack } from '@/lib/pharmacy';
+import { useDesktopApi } from '@/desktop/records';
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { useModuleSettings } from '../../hooks/useModuleSettings';
@@ -22,6 +24,7 @@ import { exportProducts } from '../../components/products/excel';
 import { SORTERS, SORTS, STOCK_FILTERS, amountText, costProblem, groupBatches, pnum, stockState } from '../../components/products/info';
 
 const NO_CATEGORY = '(none)';
+const MEDICINE_FILTERS = [['soon', 'Expiring soon'], ['expired', 'Expired']];
 const VIEWS = [['list', 'All products'], ['inventory', 'Inventory'], ['insights', 'What sells']];
 const field = 'border border-border/60 bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)]';
 
@@ -71,9 +74,13 @@ export default function ProductsPage() {
   const { showToast } = useToast();
   const { modules } = useModuleSettings();
   const threshold = useLowStockThreshold();
-  const wholesaleOn = !!modules.wholesale_module_enabled;
+  const wholesaleOn = !!modules.wholesale_module_enabled; const pharmacyOn = !!modules.pharmacy_module_enabled;
+  useDesktopApi(); // batches of medicines change by the counter app's rules
 
-  const products = list('product'); const vendors = list('vendor'); const batches = list('inventory_batch');
+  const products = list('product'); const vendors = list('vendor'); const batches = list('inventory_batch'); const lots = list('product_batch');
+  const lotsOf = useMemo(() => (pharmacyOn ? groupLots(lots) : new Map()), [pharmacyOn, lots]);
+  const medicines = useMemo(() => new Map(pharmacyOn ? products.filter(isMedicine).map((p) => [String(p.id), expiryState(p, lotsOf.get(String(p.id)))]) : []), [pharmacyOn, products, lotsOf]);
+  const filters = pharmacyOn ? [...STOCK_FILTERS, ...MEDICINE_FILTERS] : STOCK_FILTERS;
 
   // The open view is in the address, so links and the back button can reach it
   const [params, setParams] = useSearchParams();
@@ -86,8 +93,15 @@ export default function ProductsPage() {
   const [filter, setFilter] = useState('all');
   const [sort, setSort] = useState('name');
   const [shown, setShown] = useState(60);
-  const [selectedId, setSelectedId] = useState(null);
-  const [open, setOpen] = useState(false);
+  // Links from the dashboard and the bell open one product
+  const [selectedId, setSelectedId] = useState(() => params.get('product'));
+  const [open, setOpen] = useState(() => !!params.get('product'));
+  const linked = params.get('product'); const wanted = params.get('stock');
+  useEffect(() => {
+    if (linked) { setSelectedId(linked); setOpen(true); }
+    if (MEDICINE_FILTERS.some(([k]) => k === wanted)) { setFilter(wanted); setSearch(''); setCategory(''); }
+    if (linked || wanted) setParams({}, { replace: true });
+  }, [linked, wanted, setParams]);
   const [form, setForm] = useState(null); // the product being edited, {} for a new one
   const [label, setLabel] = useState(null);
   const [removing, setRemoving] = useState(null);
@@ -107,17 +121,18 @@ export default function ProductsPage() {
     for (const p of products) { const k = p.category || NO_CATEGORY; m.set(k, (m.get(k) || 0) + 1); }
     return [...m].sort((a, b) => (a[0] === NO_CATEGORY) - (b[0] === NO_CATEGORY) || a[0].localeCompare(b[0]));
   }, [products]);
-  const index = useMemo(() => new Map(products.map((p) => [p, [p.name, p.barcode, p.barcode2, p.category, p.urdu_name, p.generic_name, p.brand].filter(Boolean).join(' ').toLowerCase()])), [products]);
+  const index = useMemo(() => new Map(products.map((p) => [p, [p.name, p.barcode, p.barcode2, p.category, p.urdu_name, p.generic_name, p.brand, ...(lotsOf.get(String(p.id)) || []).map((l) => l.batch_no)].filter(Boolean).join(' ').toLowerCase()])), [products, lotsOf]);
 
   const matches = useCallback((p, k) => {
     if (k === 'all') return true;
     if (k === 'cost') return problems.has(String(p.id));
+    if (k === 'soon' || k === 'expired') { const m = medicines.get(String(p.id)); return !!m && (k === 'soon' ? m.state === 'soon' : m.someExpired); }
     const { state } = stockState(p, threshold);
     return k === 'ok' ? state === 'ok' || state === 'low' : state === k;
-  }, [problems, threshold]);
+  }, [problems, threshold, medicines]);
   // Everything but the stock filter: the counts on the filter buttons come from here
   const inView = useMemo(() => products.filter((p) => (!category || (p.category || NO_CATEGORY) === category) && (!q || index.get(p)?.includes(q))), [products, category, q, index]);
-  const counts = useMemo(() => Object.fromEntries(STOCK_FILTERS.map(([k]) => [k, inView.filter((p) => matches(p, k)).length])), [inView, matches]);
+  const counts = useMemo(() => Object.fromEntries([...STOCK_FILTERS, ...MEDICINE_FILTERS].map(([k]) => [k, inView.filter((p) => matches(p, k)).length])), [inView, matches]);
   const rows = useMemo(() => inView.filter((p) => matches(p, filter)).sort(SORTERS[sort]), [inView, matches, filter, sort]);
   useEffect(() => setShown(60), [q, category, filter, sort]);
 
@@ -129,7 +144,7 @@ export default function ProductsPage() {
   const scan = (e) => {
     if (e.key !== 'Enter') return;
     const code = search.trim().toLowerCase(); if (!code) return;
-    const hit = products.find((p) => [p.barcode, p.barcode2].some((c) => String(c || '').trim().toLowerCase() === code)) || (rows.length === 1 && q === code ? rows[0] : null);
+    const hit = products.find((p) => [p.barcode, p.barcode2].some((c) => String(c || '').trim().toLowerCase() === code)) || (pharmacyOn && readPack(search, products, lots)?.product) || (rows.length === 1 && q === code ? rows[0] : null);
     if (hit) on.open(hit);
   };
 
@@ -188,7 +203,7 @@ export default function ProductsPage() {
           {products.length > 0 && (
             <div className="flex flex-col gap-x-3 gap-y-1 px-3 py-3 xl:flex-row xl:items-center">
               <div role="radiogroup" aria-label="Stock" className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]">
-                {STOCK_FILTERS.filter(([k]) => k !== 'oversold' || counts.oversold > 0 || filter === k).map(([k, l]) => (
+                {filters.filter(([k]) => !['oversold', 'soon', 'expired'].includes(k) || counts[k] > 0 || filter === k).map(([k, l]) => (
                   <button key={k} type="button" role="radio" aria-checked={filter === k} onClick={() => setFilter(k)}
                     className={cn('h-9 shrink-0 whitespace-nowrap rounded-full px-3.5 text-[13.5px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', filter === k ? 'bg-foreground text-background' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
                     {l} <span className="ml-0.5 tabular-nums opacity-65">{counts[k].toLocaleString('en-PK')}</span>
@@ -201,7 +216,7 @@ export default function ProductsPage() {
               </div>
             </div>
           )}
-          <ProductList rows={rows} shown={shown} onMore={() => setShown((n) => n + 60)} on={on} threshold={threshold} problems={problems} showProblems={filter === 'cost'}
+          <ProductList rows={rows} shown={shown} onMore={() => setShown((n) => n + 60)} on={on} threshold={threshold} problems={problems} showProblems={filter === 'cost'} medicines={medicines}
             empty={<Nothing any={products.length > 0} filter={filter} search={search.trim()} onReset={reset} onAdd={() => setForm({ metadata: {} })} onImport={() => setImporting(true)} />} />
         </section>
       </>}

@@ -17,6 +17,9 @@ import { usePosView, setPosView } from '../../hooks/usePosView';
 import { useDataStore, clearDataCache } from '../../store/dataStore';
 import { useModuleSettings } from '../../hooks/useModuleSettings';
 import { fetchStaff, getCurrentStaff, setCurrentStaff, onStaffChange } from '../../lib/staff';
+import { DEFAULT_MESSAGE, fillMessage, messageSettings, saveMessageSettings, salesPin, saveSalesPin } from '../../lib/salesPin';
+import { localStamp } from '../../lib/customerAccount';
+import { licenseOf } from '../../lib/license';
 import { cn } from '@/lib/utils';
 import { receiptLines, useSaleRows, num } from '../../components/sales/saleActions';
 
@@ -24,12 +27,7 @@ import { receiptLines, useSaleRows, num } from '../../components/sales/saleActio
 // icon tiles, a header with "Save changes", and the same cards. Bill settings are shop-wide — saving here
 // updates the shop's synced settings, so the counter PCs print the same bill.
 
-const WA_TEMPLATE_KEY = 'pos_wa_template';
-const POS_PIN_KEY = 'pos_pin';
-const FBR_KEY = 'pos_fbr_settings';
 const TAB_KEY = 'web_settings_tab';
-const DEFAULT_WA_TEMPLATE =
-  '*Sale Update — {store}*\n\nHello *{customer}*,\nOrder: #{sale_id}\nTotal: PKR {total}\n*Balance Due: PKR {balance}*\n\nThank you for your business!';
 const readLocal = (k, fb) => { try { return localStorage.getItem(k) ?? fb; } catch { return fb; } };
 const readJson = (k) => { try { return JSON.parse(localStorage.getItem(k) || '{}') || {}; } catch { return {}; } };
 
@@ -40,8 +38,7 @@ const TABS = [
   { id: 'security',      label: 'Security',            icon: ShieldCheck,   color: '#e11d48', saves: true, desc: 'Sales screen PIN and the low-stock alert level',     keywords: 'pin password lock screen low stock threshold alert' },
   { id: 'modules',       label: 'Modules',             icon: Puzzle,        color: '#c026d3',              desc: 'Switch on the features your kind of shop needs',      keywords: 'module bakery pharmacy wholesale dry fruits paint mobile laptop accessories electronics clothing grocery restaurant accounting dms distribution warranty urdu attendance' },
   { id: 'sales',         label: 'Sales screen',        icon: ShoppingCart,  color: '#ea580c',              desc: 'How products are shown when selling',                 keywords: 'pos sales screen list cards grid product display' },
-  { id: 'notifications', label: 'WhatsApp message',    icon: MessageSquare, color: '#16a34a', saves: true, desc: 'The message sent with the WhatsApp button',          keywords: 'whatsapp message template notification sms' },
-  { id: 'fbr',           label: 'FBR invoicing',       icon: Receipt,       color: '#15803d', saves: true, desc: 'Send each sale to FBR digital invoicing',            keywords: 'fbr tax digital invoicing ntn strn sandbox production token' },
+  { id: 'notifications', label: 'WhatsApp message',    icon: MessageSquare, color: '#16a34a', saves: true, desc: 'What a customer gets when you send a bill on WhatsApp',          keywords: 'whatsapp message template notification sms' },
   { id: 'cloud',         label: 'Cloud & sync',        icon: Cloud,         color: '#0284c7',              desc: 'Your online data and a fresh download',               keywords: 'cloud sync refresh cache reload download history' },
   { id: 'backup',        label: 'Backup & import',     icon: Database,      color: '#059669',              desc: 'Export and import your data',                         keywords: 'backup export import excel json restore file' },
   { id: 'reprint',       label: 'Reprint a bill',      icon: RotateCcw,     color: '#d97706',              desc: 'Find any past sale and print it again',               keywords: 'reprint print old bill invoice receipt' },
@@ -49,7 +46,7 @@ const TABS = [
 ];
 const NAV_GROUPS = [
   { label: 'Your shop', tabs: ['general', 'receipt', 'users', 'security'] },
-  { label: 'Features',  tabs: ['modules', 'sales', 'notifications', 'fbr'] },
+  { label: 'Features',  tabs: ['modules', 'sales', 'notifications'] },
   { label: 'Your data', tabs: ['cloud', 'backup', 'reprint'] },
   { label: 'System',    tabs: ['license'] },
 ];
@@ -194,7 +191,7 @@ export default function SettingsPage() {
   const { showToast } = useToast();
   const navigate = useNavigate();
   const posView = usePosView();
-  const { collections, list, pushEntity, pushBatch, bootstrap, historyLoaded, ensureFullHistory } = useDataStore();
+  const { collections, list, pushEntity, pushBatch, bootstrap, historyLoaded, ensureFullHistory, nextId } = useDataStore();
   const { modules, set: setModule } = useModuleSettings();
   const shop = (() => { try { return list('settings')?.[0] || null; } catch { return null; } })();
 
@@ -206,7 +203,8 @@ export default function SettingsPage() {
   const initial = () => {
     const local = { ...getReceiptSettings(), ...readJson('osatech_receipt_settings') };
     const s = shop || {};
-    const pick = (k, fb = '') => (s[k] != null && String(s[k]).trim() !== '' ? s[k] : (local[k] ?? fb));
+    const said = (v) => v != null && String(v).trim() !== '';
+    const pick = (k, fb = '') => (said(s[k]) ? s[k] : said(local[k]) ? local[k] : fb);
     return {
       store_name: pick('store_name', user?.store_name || ''), store_phone: pick('store_phone'), store_address: pick('store_address', user?.store_address || ''),
       owner_full_name: pick('owner_full_name', user?.owner_name || ''), owner_email: pick('owner_email'), store_logo: pick('store_logo'),
@@ -229,18 +227,12 @@ export default function SettingsPage() {
   const update = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
 
   // Device-only settings (as on the desktop: the PIN belongs to this computer).
-  const [posPin, setPosPin] = useState(() => readLocal(POS_PIN_KEY, ''));
+  const [posPin, setPosPin] = useState(salesPin);
   const [showPin, setShowPin] = useState(false);
-  const [waTemplate, setWaTemplate] = useState(() => readLocal(WA_TEMPLATE_KEY, DEFAULT_WA_TEMPLATE));
-  const fbrInitial = () => ({
-    fbr_enabled: false, fbr_environment: 'sandbox', fbr_token: '', fbr_seller_ntncnic: '', fbr_seller_strn: '',
-    fbr_seller_business: '', fbr_seller_province: '', fbr_seller_address: '', ...readJson(FBR_KEY),
-  });
-  const [fbr, setFbr] = useState(fbrInitial);
-  const updateFbr = (k, v) => setFbr((f) => ({ ...f, [k]: v }));
-  const localSnap = (pin, wa, f) => JSON.stringify({ pin, wa, f });
-  const [localBase, setLocalBase] = useState(() => localSnap(readLocal(POS_PIN_KEY, ''), readLocal(WA_TEMPLATE_KEY, DEFAULT_WA_TEMPLATE), fbrInitial()));
-  const dirty = JSON.stringify(draft) !== baseline || localSnap(posPin, waTemplate, fbr) !== localBase;
+  const [wa, setWa] = useState(messageSettings);
+  const localSnap = (pin, m) => JSON.stringify([pin, m.own, m.text]);
+  const [localBase, setLocalBase] = useState(() => localSnap(salesPin(), messageSettings()));
+  const dirty = JSON.stringify(draft) !== baseline || localSnap(posPin, wa) !== localBase;
 
   const logoInputRef = useRef(null);
   const handleLogoChange = (e) => {
@@ -255,7 +247,8 @@ export default function SettingsPage() {
   const handleSave = async (e) => {
     e?.preventDefault?.();
     if (!String(draft.store_name || '').trim()) { showToast('Enter the store name', 'error'); setActiveTab('general'); return; }
-    if (posPin && !/^\d{4,6}$/.test(posPin)) { showToast('The PIN must be 4 to 6 digits', 'error'); return; }
+    if (posPin && !/^\d{4,6}$/.test(posPin)) { showToast('The PIN must be 4 to 6 digits', 'error'); setActiveTab('security'); return; }
+    if (wa.own && !wa.text.trim()) { showToast('Write the WhatsApp message, or choose the full bill', 'error'); setActiveTab('notifications'); return; }
     setSaving(true);
     try {
       // 1) Shop-wide: the shop's synced settings (the counter PCs pick these up).
@@ -265,15 +258,14 @@ export default function SettingsPage() {
       // 2) This browser's copy (used before the shop's settings have loaded).
       saveReceiptSettings({ ...readJson('osatech_receipt_settings'), ...draft });
       setLowStockThreshold(Number(draft.low_stock_threshold) || 0);
-      if (posPin) localStorage.setItem(POS_PIN_KEY, posPin); else localStorage.removeItem(POS_PIN_KEY);
-      localStorage.setItem(WA_TEMPLATE_KEY, waTemplate);
-      localStorage.setItem(FBR_KEY, JSON.stringify(fbr));
+      if (posPin !== salesPin()) saveSalesPin(posPin);
+      saveMessageSettings(wa);
       // Store name also shows in the admin panel.
       if (draft.store_name !== user?.store_name) {
         try { await cloudApi.post('/instances/heartbeat', { store_name: draft.store_name }); await refreshStatus(); } catch { /* shown on next sign-in */ }
       }
       setBaseline(JSON.stringify(draft));
-      setLocalBase(localSnap(posPin, waTemplate, fbr));
+      setLocalBase(localSnap(posPin, wa));
       showToast('Settings saved');
     } catch (err) {
       showToast(err?.message || 'Could not save — check the internet connection', 'error');
@@ -281,8 +273,7 @@ export default function SettingsPage() {
   };
   const discard = () => {
     const next = initial(); setDraft(next); setBaseline(JSON.stringify(next));
-    setPosPin(readLocal(POS_PIN_KEY, '')); setWaTemplate(readLocal(WA_TEMPLATE_KEY, DEFAULT_WA_TEMPLATE));
-    setFbr(fbrInitial());
+    setPosPin(salesPin()); setWa(messageSettings());
   };
 
   // Ctrl+S saves, like the desktop.
@@ -302,21 +293,35 @@ export default function SettingsPage() {
   // Backup / cloud
   const [importing, setImporting] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
-  const allData = () => { const out = {}; for (const [type, map] of Object.entries(collections)) out[type] = Array.from(map.values()); return out; };
+  const [exporting, setExporting] = useState('');
+  const latest = useRef(null); latest.current = { collections, historyLoaded };
+  // Only the last 60 days are in memory at first; a backup needs every bill.
+  const allData = async () => {
+    await ensureFullHistory?.();
+    for (let i = 0; i < 80 && !latest.current.historyLoaded; i += 1) await new Promise((ok) => setTimeout(ok, 25));
+    if (!latest.current.historyLoaded) throw new Error('Could not load the older bills, so no backup was made. Check the internet and try again.');
+    const out = {}; for (const [type, map] of Object.entries(latest.current.collections)) out[type] = Array.from(map.values()); return out;
+  };
+  const exportAs = async (kind) => {
+    setExporting(kind);
+    try { await (kind === 'xlsx' ? exportXlsx() : exportJson()); } catch (err) { showToast(err?.message || 'Could not make the backup', 'error'); } finally { setExporting(''); }
+  };
   const downloadBlob = (blob, filename) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
-  const stamp = () => new Date().toISOString().slice(0, 10);
-  const exportJson = () => {
-    downloadBlob(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), store: draft.store_name, data: allData() }, null, 2)], { type: 'application/json' }), `pos-backup-${stamp()}.json`);
+  const stamp = () => localStamp(new Date()).slice(0, 10);
+  const exportJson = async () => {
+    const data = await allData();
+    downloadBlob(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), store: draft.store_name, data }, null, 2)], { type: 'application/json' }), `pos-backup-${stamp()}.json`);
     showToast('JSON backup downloaded');
   };
   const exportXlsx = async () => {
+    const data = await allData();
     const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
-    for (const [type, rows] of Object.entries(allData())) { if (rows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), type.slice(0, 31)); }
+    for (const [type, rows] of Object.entries(data)) { if (rows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'string' && v.length > 32000 ? '(too long for Excel, see the JSON backup)' : v])))), type.slice(0, 31)); }
     XLSX.writeFile(wb, `pos-backup-${stamp()}.xlsx`);
     showToast('Excel backup downloaded');
   };
@@ -332,15 +337,20 @@ export default function SettingsPage() {
         const wb = XLSX.read(await file.arrayBuffer());
         for (const name of wb.SheetNames) tables[name] = XLSX.utils.sheet_to_json(wb.Sheets[name]);
       } else { showToast('Use a .json or .xlsx file', 'error'); return; }
-      const events = [];
+      const events = []; let had = 0; const names = {}; const norm = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
       for (const [rawName, rows] of Object.entries(tables)) {
         const type = rawName.endsWith('s') && IMPORTABLE.includes(rawName.slice(0, -1)) ? rawName.slice(0, -1) : rawName;
         if (!IMPORTABLE.includes(type) || !Array.isArray(rows)) continue;
-        for (const row of rows) if (row && typeof row === 'object' && row.name) events.push({ entityType: type, operation: 'create', payload: { ...row } });
+        const seen = names[type] ||= new Set(list(type).map((x) => norm(x.name)));
+        for (const row of rows) {
+          if (!row || typeof row !== 'object' || !norm(row.name)) continue;
+          if (seen.has(norm(row.name))) { had += 1; continue; } // today's price, stock and balance stay as they are
+          seen.add(norm(row.name)); events.push({ entityType: type, operation: 'create', payload: { ...row, id: nextId(type) } });
+        }
       }
-      if (!events.length) { showToast('No products, customers or vendors found in the file', 'error'); return; }
+      if (!events.length) { showToast(had ? `Nothing to add. All ${had} are already in your shop.` : 'No products, customers or vendors found in the file', had ? undefined : 'error'); return; }
       for (let i = 0; i < events.length; i += 80) await pushBatch(events.slice(i, i + 80));
-      showToast(`Imported ${events.length} records`);
+      showToast(`Added ${events.length}${had ? `. ${had} were already in your shop and stayed as they are.` : ''}`);
     } catch (err) { showToast(err?.message || 'Import failed', 'error'); }
     finally { setImporting(false); }
   };
@@ -379,11 +389,9 @@ export default function SettingsPage() {
     try { localStorage.setItem(TAB_KEY, id); } catch { /* ignore */ }
     window.scrollTo?.({ top: 0, behavior: 'smooth' });
   };
-  const plan = user?.license_plan;
-  const planLabel = plan === 'lifetime' ? 'Lifetime license'
-    : plan && plan !== 'none' && plan !== 'free' ? `${plan.charAt(0).toUpperCase()}${plan.slice(1)} plan` : 'No license';
-  const daysLeft = user?.license_expiry ? Math.ceil((new Date(user.license_expiry).getTime() - Date.now()) / 86400000) : null;
-  const licenseWarn = plan !== 'lifetime' && daysLeft != null && daysLeft <= 7;
+  const license = licenseOf(user); const { lifetime } = license; const daysLeft = license.days;
+  const planLabel = license.revoked ? 'License stopped' : license.ended ? 'License ended' : license.label;
+  const licenseWarn = license.revoked || (daysLeft != null && daysLeft <= 14);
   const recordCount = useMemo(() => Object.values(collections).reduce((n, m) => n + (m?.size || 0), 0), [collections]);
 
   return (
@@ -397,7 +405,7 @@ export default function SettingsPage() {
               {draft.store_logo ? <img src={draft.store_logo} alt="" className="h-full w-full object-contain p-1" /> : <Store size={20} className="text-muted-foreground/60" />}
             </div>
             <div className="min-w-0">
-              <p className="truncate text-[14px] font-semibold tracking-tight">{draft.store_name || 'Your shop'}</p>
+              <p className="truncate text-[14px] font-semibold tracking-tight">{draft.store_name || user?.store_name || 'Your shop'}</p>
               <p className="truncate text-[11.5px] text-muted-foreground">{planLabel} · Web POS</p>
             </div>
           </div>
@@ -425,7 +433,7 @@ export default function SettingsPage() {
                   <div className="grid grid-cols-2 gap-0.5 sm:grid-cols-3 lg:grid-cols-1">
                     {items.map((t) => {
                       const active = t.id === activeTab;
-                      const badge = t.id === 'license' && licenseWarn ? `${Math.max(0, daysLeft)}d` : null;
+                      const badge = t.id === 'license' && licenseWarn ? (license.revoked ? '!' : `${daysLeft}d`) : null;
                       return (
                         <button key={t.id} type="button" onClick={() => pickTab(t.id)} aria-current={active ? 'page' : undefined}
                           className={cn('group relative flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-all duration-150',
@@ -470,7 +478,7 @@ export default function SettingsPage() {
             {/* ══ GENERAL ══ */}
             {activeTab === 'general' && (
               <>
-                <SectionCard title="Company Branding" desc="Logo shown in the app and on printed bills" icon={ImageIcon}>
+                <SectionCard title="Your logo" desc="Logo shown in the app and on printed bills" icon={ImageIcon}>
                   <div className="flex items-start gap-5">
                     <div onClick={() => logoInputRef.current?.click()}
                       className={cn('group relative flex h-20 w-20 shrink-0 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed bg-muted/20 transition-all',
@@ -484,7 +492,7 @@ export default function SettingsPage() {
                     </div>
                     <div className="flex flex-col gap-2">
                       <button type="button" onClick={() => logoInputRef.current?.click()} className="inline-flex h-8 w-fit items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted/60">
-                        <Upload size={13} /> Upload Image
+                        <Upload size={13} /> Upload image
                       </button>
                       <p className="text-xs text-muted-foreground">Square PNG or JPG, max 1 MB. Prints on every counter's bills too.</p>
                       {draft.store_logo && <button type="button" onClick={() => update('store_logo', '')} className="w-fit text-left text-[11px] text-destructive hover:underline">Remove logo</button>}
@@ -493,20 +501,20 @@ export default function SettingsPage() {
                   </div>
                 </SectionCard>
 
-                <SectionCard title="Business Information" desc="Appears on receipts, statements, and registration" icon={Building2}>
+                <SectionCard title="Shop details" desc="Printed on bills and statements" icon={Building2}>
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <Field icon={User} label="Owner Full Name" value={draft.owner_full_name} onChange={(v) => update('owner_full_name', v)} placeholder="e.g. Munib Ahmad" />
-                      <Field icon={Phone} label="Mobile Number (sign-in)" value={user?.mobile || ''} disabled />
+                      <Field icon={User} label="Owner’s name" value={draft.owner_full_name} onChange={(v) => update('owner_full_name', v)} placeholder="e.g. Munib Ahmad" />
+                      <Field icon={Phone} label="Mobile number (sign-in)" value={user?.mobile || ''} disabled />
                     </div>
-                    <Field icon={Store} label="Store Name" required value={draft.store_name} onChange={(v) => update('store_name', v)} placeholder="e.g. OsaTech Retail Shop" />
+                    <Field icon={Store} label="Store name" required value={draft.store_name} onChange={(v) => update('store_name', v)} placeholder="e.g. OsaTech Retail Shop" />
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <Field icon={Phone} label="Contact Phone" value={draft.store_phone} onChange={(v) => update('store_phone', v)} placeholder="+92 300 1234567" />
-                      <Field icon={Mail} label="Email (Optional)" type="email" value={draft.owner_email} onChange={(v) => update('owner_email', v)} placeholder="owner@example.com" />
+                      <Field icon={Phone} label="Phone on bills" value={draft.store_phone} onChange={(v) => update('store_phone', v)} placeholder="+92 300 1234567" />
+                      <Field icon={Mail} label="Email (optional)" type="email" value={draft.owner_email} onChange={(v) => update('owner_email', v)} placeholder="owner@example.com" />
                     </div>
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       <div className="space-y-1.5">
-                        <Label>Street Address</Label>
+                        <Label>Address</Label>
                         <div className="relative">
                           <MapPin size={14} className="absolute left-3 top-3 text-muted-foreground/60" />
                           <textarea value={draft.store_address} rows={2} onChange={(e) => update('store_address', e.target.value)} placeholder="123 Main Street, Karachi"
@@ -514,11 +522,11 @@ export default function SettingsPage() {
                         </div>
                       </div>
                       <div className="relative rounded-lg border border-dashed border-border/60 bg-muted/10 p-3">
-                        <p className="mb-2 text-[10px] font-black uppercase tracking-widest text-muted-foreground/50">Receipt Header Preview</p>
+                        <p className="mb-2 text-[12px] font-medium text-muted-foreground">Top of your bill</p>
                         <div className="text-center">
                           <p className="text-sm font-bold">{draft.store_name || 'Store Name'}</p>
-                          <p className="mt-0.5 text-[10px] text-muted-foreground">{draft.store_address || 'Address'}</p>
-                          <p className="text-[10px] text-muted-foreground">{draft.store_phone || 'Phone'}</p>
+                          <p className="mt-0.5 text-[12px] text-muted-foreground">{draft.store_address || 'Address'}</p>
+                          <p className="text-[12px] text-muted-foreground">{draft.store_phone || 'Phone'}</p>
                         </div>
                       </div>
                     </div>
@@ -530,7 +538,7 @@ export default function SettingsPage() {
             {/* ══ PRINTING ══ */}
             {activeTab === 'receipt' && (
               <>
-                <SectionCard title="Receipt Footer" desc="Custom message printed at the bottom of every receipt" icon={FileText}>
+                <SectionCard title="Footer" desc="Custom message printed at the bottom of every receipt" icon={FileText}>
                   <div className="relative">
                     <FileText size={14} className="absolute left-3 top-3 text-muted-foreground/50" />
                     <textarea value={draft.receipt_footer} rows={2} onChange={(e) => update('receipt_footer', e.target.value)} placeholder="Thank you for visiting!"
@@ -538,7 +546,7 @@ export default function SettingsPage() {
                   </div>
                 </SectionCard>
 
-                <SectionCard title="CEO / Owner Name on Bill" desc="Optionally print the CEO or owner name on invoices" icon={FileText}>
+                <SectionCard title="Owner’s name on the bill" desc="Optionally print the CEO or owner name on invoices" icon={FileText}>
                   <div className="space-y-3">
                     <input type="text" value={draft.ceo_name} onChange={(e) => update('ceo_name', e.target.value)} placeholder="e.g. Muhammad Ali" className={inputCls} />
                     <div className="flex items-center justify-between gap-4">
@@ -665,10 +673,10 @@ export default function SettingsPage() {
 
             {/* ══ SECURITY ══ */}
             {activeTab === 'security' && (
-              <SectionCard title="Security & Access" desc="Sales screen PIN and inventory alert thresholds" icon={ShieldCheck}>
+              <SectionCard title="Security" desc="A PIN for New sale, and when stock counts as low" icon={ShieldCheck}>
                 <div className="space-y-6">
                   <div className="max-w-sm space-y-1.5">
-                    <Label>Sales Screen PIN</Label>
+                    <Label>PIN for New sale</Label>
                     <div className="relative">
                       <Lock size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/50" />
                       <input type={showPin ? 'text' : 'password'} value={posPin} onChange={(e) => setPosPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -677,12 +685,12 @@ export default function SettingsPage() {
                         {showPin ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
                     </div>
-                    <p className="text-[10px] text-muted-foreground">4 to 6 digits, asked before the Sales screen opens. Kept on this computer only.</p>
+                    <p className="text-[12.5px] leading-relaxed text-muted-foreground">4 to 6 digits, asked before New sale opens and again when the browser is reopened. Only for this computer. Signing out removes it.</p>
                   </div>
                   <div className="max-w-sm space-y-1.5 border-t border-border/50 pt-5">
-                    <Label>Low Stock Alert Threshold</Label>
+                    <Label>Low stock level</Label>
                     <input type="number" min="0" value={draft.low_stock_threshold} onChange={(e) => update('low_stock_threshold', parseInt(e.target.value, 10) || 0)} placeholder="e.g. 10" className={inputCls} />
-                    <p className="text-[10px] text-muted-foreground">Items at or below this quantity show as low stock — on every counter too.</p>
+                    <p className="text-[12.5px] text-muted-foreground">Items at or below this quantity show as low stock, on every counter too.</p>
                   </div>
                 </div>
               </SectionCard>
@@ -715,63 +723,38 @@ export default function SettingsPage() {
 
             {/* ══ WHATSAPP ══ */}
             {activeTab === 'notifications' && (
-              <SectionCard title="WhatsApp Message" desc="The message sent when you tap the WhatsApp button on a sale or purchase" icon={MessageSquare}>
-                <div className="flex flex-col gap-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {['{customer}', '{store}', '{total}', '{balance}', '{sale_id}', '{date}'].map((v) => (
-                      <button key={v} type="button" onClick={() => setWaTemplate((t) => t + v)}
-                        className="h-7 rounded-full border border-border/60 bg-muted px-2.5 font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground">{v}</button>
-                    ))}
-                    <span className="text-[11px] text-muted-foreground">Tap to add</span>
-                  </div>
-                  <textarea rows={7} value={waTemplate} onChange={(e) => setWaTemplate(e.target.value)}
-                    className="w-full resize-none rounded-xl border border-input bg-transparent p-3 font-mono text-sm focus:outline-none focus:ring-1 focus:ring-ring" />
-                  <div className="rounded-[20px] bg-muted/40 p-4">
-                    <p className="mb-2 text-[12px] font-semibold text-muted-foreground">Preview</p>
-                    <p className="whitespace-pre-line text-sm leading-relaxed">
-                      {waTemplate.replace('{customer}', 'Ahmed Ali').replace('{store}', draft.store_name || 'My Store').replace('{total}', '5,500')
-                        .replace('{balance}', '2,000').replace('{sale_id}', '9012').replace('{date}', new Date().toLocaleDateString('en-PK'))}
-                    </p>
-                  </div>
-                  <button type="button" onClick={() => setWaTemplate(DEFAULT_WA_TEMPLATE)} className={cn(ghostBtn, 'self-start')}>Reset to default</button>
+              <SectionCard title="What to send" desc="Used by the WhatsApp button on a sale, an invoice and a transaction. Kept on this computer." icon={MessageSquare}>
+                <div className="grid max-w-2xl gap-3 sm:grid-cols-2" role="radiogroup" aria-label="WhatsApp message">
+                  {[[false, 'The full bill', 'Every item, the total, what was paid and what is left, in English and Urdu.'], [true, 'My own message', 'A short message in your own words.']].map(([own, title, desc]) => (
+                    <button key={title} type="button" role="radio" aria-checked={wa.own === own} onClick={() => setWa((m) => ({ ...m, own }))}
+                      className={cn('relative rounded-[20px] border p-4 pr-10 text-left transition-colors', wa.own === own ? 'border-foreground ring-1 ring-foreground' : 'border-border/70 hover:border-foreground/40')}>
+                      {wa.own === own && <span className="absolute right-3 top-3 inline-flex h-5 w-5 items-center justify-center rounded-full bg-foreground text-background"><Check size={12} /></span>}
+                      <p className="text-[14px] font-semibold">{title}</p><p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">{desc}</p>
+                    </button>
+                  ))}
                 </div>
-              </SectionCard>
-            )}
-
-            {/* ══ FBR ══ */}
-            {activeTab === 'fbr' && (
-              <SectionCard title="FBR Digital Invoicing" desc="Pakistan Federal Board of Revenue — IRIS portal" icon={Receipt}>
-                <div className="flex flex-col gap-5">
-                  <div className="flex items-center justify-between gap-4 rounded-2xl border border-border/50 bg-muted/20 p-4">
+                {wa.own && (
+                  <div className="mt-6 grid gap-5 md:grid-cols-2">
                     <div>
-                      <p className="text-sm font-semibold">Send sales to FBR</p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">Gives each bill an FBR invoice number from the IRIS portal</p>
-                    </div>
-                    <Toggle on={fbr.fbr_enabled} onClick={() => updateFbr('fbr_enabled', !fbr.fbr_enabled)} label="Send sales to FBR" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Environment</Label>
-                    <div className="flex">
-                      <div className="inline-flex rounded-full bg-muted p-1">
-                        {[['sandbox', 'Sandbox (testing)'], ['production', 'Production (real)']].map(([env, l]) => (
-                          <button key={env} type="button" onClick={() => updateFbr('fbr_environment', env)}
-                            className={cn('rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-colors', fbr.fbr_environment === env ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
+                      <label htmlFor="wa-text" className="text-[12.5px] font-medium text-foreground/75">Your message</label>
+                      <textarea id="wa-text" rows={9} value={wa.text} onChange={(e) => setWa((m) => ({ ...m, text: e.target.value }))}
+                        className="mt-1.5 w-full resize-y rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed focus:outline-none focus:ring-1 focus:ring-ring" />
+                      <p className="mt-2 text-[12.5px] text-muted-foreground">Tap to add. The bill’s own details go in its place.</p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {[['customer', 'Customer'], ['store', 'Shop'], ['sale_id', 'Bill number'], ['date', 'Date'], ['total', 'Total'], ['balance', 'Still to pay']].map(([k, l]) => (
+                          <button key={k} type="button" onClick={() => setWa((m) => ({ ...m, text: `${m.text}{${k}}` }))} className="h-8 rounded-full border border-border/70 px-3 text-[12.5px] font-medium hover:bg-muted">{l}</button>
                         ))}
                       </div>
+                      <button type="button" onClick={() => setWa((m) => ({ ...m, text: DEFAULT_MESSAGE }))} className="mt-4 text-[13px] font-medium underline underline-offset-4">Put the first wording back</button>
+                    </div>
+                    <div>
+                      <p className="text-[12.5px] font-medium text-foreground/75">What the customer reads</p>
+                      <p className="mt-1.5 whitespace-pre-line break-words rounded-[18px] rounded-tl-md bg-emerald-500/10 p-4 text-[14px] leading-relaxed">
+                        {fillMessage(wa.text, { customer: 'Ahmed Ali', store: draft.store_name || user?.store_name || 'My shop', total: '5,500', balance: '2,000', sale_id: 'INV-9012', date: new Date().toLocaleDateString('en-PK') })}
+                      </p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <Field label="FBR API Token" type="password" value={fbr.fbr_token} onChange={(v) => updateFbr('fbr_token', v)} placeholder="Your IRIS API token" />
-                    <Field label="NTN / CNIC" value={fbr.fbr_seller_ntncnic} onChange={(v) => updateFbr('fbr_seller_ntncnic', v)} placeholder="0000000-0" />
-                    <Field label="STRN (Sales Tax No.)" value={fbr.fbr_seller_strn} onChange={(v) => updateFbr('fbr_seller_strn', v)} placeholder="00-00-0000-000-00" />
-                    <Field label="Business Name (as on FBR)" value={fbr.fbr_seller_business} onChange={(v) => updateFbr('fbr_seller_business', v)} placeholder="As registered with FBR" />
-                    <Field label="Province" value={fbr.fbr_seller_province} onChange={(v) => updateFbr('fbr_seller_province', v)} placeholder="Punjab / Sindh / KPK…" />
-                    <Field label="Business Address (FBR)" value={fbr.fbr_seller_address} onChange={(v) => updateFbr('fbr_seller_address', v)} placeholder="As registered with FBR" />
-                  </div>
-                  <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-300">
-                    Use <b>Sandbox</b> for testing — Production bills are real tax invoices. Kept on this computer.
-                  </p>
-                </div>
+                )}
               </SectionCard>
             )}
 
@@ -800,18 +783,18 @@ export default function SettingsPage() {
             {/* ══ BACKUP ══ */}
             {activeTab === 'backup' && (
               <>
-                <SectionCard title="Export" desc="Download everything — sales, purchases, products, customers, vendors, payments and more" icon={Download}>
+                <SectionCard title="Export" desc="Every bill since the start, with products, customers, vendors, payments and the rest" icon={Download}>
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={exportXlsx} className={ghostBtn}><FileSpreadsheet size={15} /> Excel (.xlsx)</button>
-                    <button type="button" onClick={exportJson} className={ghostBtn}><FileJson size={15} /> JSON</button>
+                    <button type="button" disabled={!!exporting} onClick={() => exportAs('xlsx')} className={ghostBtn}>{exporting === 'xlsx' ? <Loader2 size={15} className="animate-spin" /> : <FileSpreadsheet size={15} />} Excel (.xlsx)</button>
+                    <button type="button" disabled={!!exporting} onClick={() => exportAs('json')} className={ghostBtn}>{exporting === 'json' ? <Loader2 size={15} className="animate-spin" /> : <FileJson size={15} />} JSON</button>
                   </div>
                 </SectionCard>
-                <SectionCard title="Import" desc="Add products, customers and vendors from a JSON or Excel file — they reach the shop's computers too" icon={Upload}>
+                <SectionCard title="Import" desc="Add products, customers and vendors from a JSON or Excel file. Names already in your shop are left as they are" icon={Upload}>
                   <label className={cn(ghostBtn, 'cursor-pointer', importing && 'pointer-events-none opacity-50')}>
                     {importing ? <Loader2 size={15} className="animate-spin" /> : <Database size={15} />} {importing ? 'Importing…' : 'Choose .json / .xlsx file'}
                     <input type="file" accept=".json,.xlsx,.xls" className="hidden" onChange={(e) => { handleImportFile(e.target.files?.[0]); e.target.value = ''; }} />
                   </label>
-                  <p className="mt-3 text-[12px] text-muted-foreground">Full backups (sales history and <code className="font-mono">.db</code> files) are restored on the shop computer — Settings → Backup & import there.</p>
+                  <p className="mt-3 text-[12px] text-muted-foreground">They reach the shop’s computers too. Full backups (sales history and <code className="font-mono">.db</code> files) are restored on the shop computer — Settings → Backup & import there.</p>
                 </SectionCard>
               </>
             )}
@@ -824,11 +807,11 @@ export default function SettingsPage() {
               <>
                 <SectionCard title="Your plan" desc="The same license as the shop's computers" icon={KeyRound}>
                   <div className="grid gap-3 sm:grid-cols-3">
-                    <StatusPill label="Plan" value={planLabel} tone={plan && plan !== 'none' ? 'success' : 'warning'} />
-                    <StatusPill label="Expires" value={plan === 'lifetime' ? 'Never' : user?.license_expiry ? new Date(user.license_expiry).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'} tone={licenseWarn ? 'warning' : 'neutral'} />
-                    <StatusPill label="Days left" value={plan === 'lifetime' ? '∞' : daysLeft != null ? String(Math.max(0, daysLeft)) : '—'} tone={licenseWarn ? 'danger' : 'neutral'} />
+                    <StatusPill label="Plan" value={planLabel} tone={license.revoked || license.ended ? 'danger' : license.none ? 'warning' : 'success'} />
+                    <StatusPill label="Expires" value={lifetime ? 'Never' : license.expiry ? license.expiry.toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Not set'} tone={licenseWarn ? 'warning' : 'neutral'} />
+                    <StatusPill label="Days left" value={lifetime ? 'No end' : daysLeft != null ? String(daysLeft) : 'Not set'} tone={licenseWarn ? 'danger' : 'neutral'} />
                   </div>
-                  <button type="button" onClick={() => navigate('/subscription')} className={cn(ghostBtn, 'mt-4')}>Plans & renewal <ArrowRight size={15} /></button>
+                  <button type="button" onClick={() => navigate('/subscription')} className={cn(ghostBtn, 'mt-4')}>Open Subscription <ArrowRight size={15} /></button>
                 </SectionCard>
                 <SectionCard title="Account" desc="Your cloud account" icon={CheckCircle2}>
                   <div className="grid gap-3 sm:grid-cols-2">

@@ -55,7 +55,7 @@ export default function InvoicesPage() {
   const [period, setPeriod] = useState('all');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get('q') || ''); // links from Activity name a bill
   const q = useDeferredValue(search.trim().toLowerCase());
   const [shown, setShown] = useState(50);
   const [selectedKey, setSelectedKey] = useState(null);

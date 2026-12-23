@@ -94,6 +94,7 @@ export default function BillDialog({ row: r, open, onClose, onPrev, onNext, on, 
                     <p className="mt-0.5 text-[12.5px] tabular-nums text-muted-foreground">
                       {it.view.qty} × {it.view.rate}
                       {sale && !it.product_id && <span title="Typed by hand, so no stock was taken" className="ml-2 text-violet-700 dark:text-violet-300">Custom item</span>}
+                      {it.batch_no && <span className="ml-2">Batch {it.batch_no}</span>}
                       {it.returnedQty > 0 && <span className="ml-2 text-amber-800 dark:text-amber-400">{it.view.returned} returned</span>}
                     </p>
                   </div>

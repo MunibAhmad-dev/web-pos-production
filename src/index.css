@@ -157,3 +157,14 @@
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
 }
+
+/* Thin scrollbars, as in the counter app. Browsers that can't style them get their own thin one. */
+@layer base {
+  *::-webkit-scrollbar { width: 6px; height: 6px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb { background: color-mix(in oklab, var(--muted-foreground) 32%, transparent); border-radius: 999px; }
+  *::-webkit-scrollbar-thumb:hover { background: color-mix(in oklab, var(--muted-foreground) 55%, transparent); }
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--muted-foreground) 32%, transparent) transparent; }
+  }
+}

@@ -4,6 +4,12 @@ import { clearDataCache } from '../store/dataStore';
 
 const AuthContext = createContext(null);
 
+/** The session with the server's latest word on approval, blocking and the license. */
+const withStatus = (prev, s) => prev && {
+  ...prev, approval_status: s.approval_status, store_name: s.store_name || prev.store_name, cloud_blocked: s.cloud_blocked, block_reason: s.block_reason || '',
+  license_plan: s.license_plan ?? prev.license_plan, license_expiry: s.license_expiry !== undefined ? s.license_expiry : prev.license_expiry, license_revoked: !!s.license_revoked,
+};
+
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(() => getSession());
   const [loading, setLoading] = useState(true);
@@ -15,13 +21,16 @@ export function AuthProvider({ children }) {
     }
     fetchInstanceStatus()
       .then((status) => {
-        setSession((prev) =>
-          prev
-            ? { ...prev, approval_status: status.approval_status, store_name: status.store_name || prev.store_name, cloud_blocked: status.cloud_blocked, block_reason: status.block_reason || "", days_remaining: status.days_remaining ?? prev.days_remaining }
-            : prev
-        );
+        setSession((prev) => withStatus(prev, status));
       })
-      .catch(() => {
+      .catch((err) => {
+        // No internet or a server problem is not a sign-out: keep the shop open with what is saved here.
+        const status = err?.response?.status;
+        if (status === 403) { // blocked by OsaTech
+          setSession((prev) => (prev ? { ...prev, approval_status: 'blocked', block_reason: err.response.data?.message || '' } : prev));
+          return;
+        }
+        if (status !== 401) return;
         // Same clean-up as a manual sign-out: the cached data and sync position belong to this account.
         clearDataCache().catch(() => {});
         logoutShop();
@@ -57,11 +66,7 @@ export function AuthProvider({ children }) {
 
   const refreshStatus = useCallback(async () => {
     const status = await fetchInstanceStatus();
-    setSession((prev) =>
-      prev
-        ? { ...prev, approval_status: status.approval_status, cloud_blocked: status.cloud_blocked, block_reason: status.block_reason || "", days_remaining: status.days_remaining ?? prev.days_remaining }
-        : prev
-    );
+    setSession((prev) => withStatus(prev, status));
     return status;
   }, []);
 

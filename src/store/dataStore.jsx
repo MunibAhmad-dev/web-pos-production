@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import cloudApi from '../api/cloudClient';
 import { pushEvents, nextId } from '../api/syncClient';
 import { registerInvoiceNumber, registerShopSettings } from '../utils/receipt';
@@ -54,6 +54,9 @@ const PLURAL_TO_SINGULAR = {
   customer_locations:        'customer_location',
   customer_location_members: 'customer_location_member',
   entity_history:            'entity_history',
+  // Distribution module: orders, route money, partners and customers' own prices.
+  dms_companies: 'dms_company', dms_orders: 'dms_order', dms_recoveries: 'dms_recovery', dms_partnerships: 'dms_partnership', dms_partner_drawings: 'dms_partner_drawing',
+  customer_product_prices: 'customer_product_price',
 };
 const ENTITY_TYPES = Object.values(PLURAL_TO_SINGULAR);
 
@@ -445,12 +448,13 @@ export function DataStoreProvider({ children }) {
   );
 
   const list = useCallback((entityType) => listOf(collections[entityType]), [collections]);
-  // Bill numbers for formatInvoiceId everywhere (bills made on any PC or here).
-  useEffect(() => {
+  // Bill numbers for formatInvoiceId everywhere (bills made on any PC or here). Done while rendering, before the
+  // pages draw: in an effect they came one step late, and pages kept showing the record's id as the bill number.
+  useMemo(() => {
     for (const s of collections.sale?.values() || []) if (s?.invoice_no != null) registerInvoiceNumber(s.id, s.invoice_no);
   }, [collections.sale]);
   // Shop settings for printed bills (name, address, footer, logo… as set on the desktop).
-  useEffect(() => { registerShopSettings([...(collections.settings?.values() || [])][0] || null); }, [collections.settings]);
+  useMemo(() => { registerShopSettings([...(collections.settings?.values() || [])][0] || null); }, [collections.settings]);
   const get  = useCallback((entityType, id) => collections[entityType]?.get(String(id)), [collections]);
 
   return (

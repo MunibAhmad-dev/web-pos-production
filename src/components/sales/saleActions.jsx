@@ -11,6 +11,9 @@ import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { isCancelled, saleStatus, buildCancelSaleEvents, buildSaleRefundTxn } from '@/lib/ledger';
 import { buildCustomerAccount, invoiceRemaining, parseDate, localStamp } from '@/lib/customerAccount';
+import { ready, useDesktopApi } from '@/desktop/records';
+import { cancelledMoney, editedMoney } from '@/desktop/customers';
+import { readyFor, shelf } from '@/desktop/pharmacy';
 import { formatInvoiceId } from '../../utils/receipt';
 import { pluralWord } from './pos/lines';
 
@@ -93,13 +96,19 @@ export function useSaleRows() {
 export function useSaleActions() {
   const { list, get, pushBatch } = useDataStore();
   const { showToast } = useToast();
+  useDesktopApi();
 
   const cancelSale = async (row) => {
+    await ready();
     const events = buildCancelSaleEvents({
       sale: get('sale', row.id) || row.raw, items: row.lines, customer: row.customer, products: list('product'),
       payments: list('customer_payment'), returns: list('sale_return'), returnItems: list('sale_return_item'), now: localStamp(),
     });
     if (!events) { showToast('This invoice is already cancelled', 'error'); return; }
+    // What wasn't returned already goes back on the shelf; medicines go back into the batch they came from
+    const stock = shelf(localStamp());
+    for (const l of row.lines) stock.back(l.product_id, Math.max(0, num(l.quantity) - num(l.returnedQty)), l.batch_id, l.purchase_price);
+    events.splice(0, events.length, ...events.filter((e) => e.entityType !== 'product' && e.entityType !== 'customer_payment'), ...cancelledMoney(row.id), ...stock.events());
     // Desktop recomputeCustomerBalance after cancel: rebuild from the data as it will be, not from
     // the stored (possibly stale) balance, and allow credit (negative).
     if (row.customer) {
@@ -107,7 +116,7 @@ export function useSaleActions() {
       const acct = buildCustomerAccount({
         customer: row.customer,
         sales: list('sale').map((s) => (String(s.id) === String(row.id) ? { ...s, status: 'Cancelled' } : s)),
-        payments: list('customer_payment').filter((p) => !gone.has(String(p.id))),
+        payments: list('customer_payment').filter((p) => !gone.has(String(p.id))).map((p) => (String(p.sale_id) === String(row.id) ? { ...p, sale_id: null } : p)),
         returns: list('sale_return'), accountTxns: list('account_txn'),
       });
       const ev = events.find((e) => e.entityType === 'customer' && String(e.payload.id) === String(row.customer.id));
@@ -119,34 +128,49 @@ export function useSaleActions() {
   };
 
   const saveEdit = async (row, { lines, subtotal, discount, total }) => {
-    const now = localStamp();
+    await readyFor([...row.lines, ...lines].map((l) => l.product_id));
+    const now = localStamp(); const stock = shelf(now);
     const sale = get('sale', row.id) || row.raw;
     const events = [{ entityType: 'sale', operation: 'update', payload: { ...sale, subtotal, discount, total, edited_at: now } }];
     const byId = new Map(row.lines.map((i) => [String(i.id), i]));
     const kept = new Set(lines.filter((l) => l.saleItemId != null).map((l) => String(l.saleItemId)));
-    const delta = new Map();
-    const bump = (pid, d) => { if (pid != null && d) delta.set(String(pid), (delta.get(String(pid)) || 0) + d); };
     for (const o of row.lines) {
       if (kept.has(String(o.id))) continue;
       events.push({ entityType: 'sale_item', operation: 'delete', payload: { id: o.id } });
-      bump(o.product_id, num(o.quantity));
+      stock.back(o.product_id, num(o.quantity), o.batch_id, o.purchase_price);
     }
-    for (const l of lines) {
+    // First everything that comes back, then what is taken, so one batch can cover both
+    const more = [];
+    const plan = lines.map((l) => {
+      const o = l.saleItemId != null ? byId.get(String(l.saleItemId)) : null; const change = num(l.qty) - num(o?.quantity);
+      if (l.product_id == null || !change) return { l, extra: null };
+      if (change < 0) { stock.back(l.product_id, -change, o.batch_id, o.purchase_price); return { l, extra: null }; }
+      more.push({ product_id: l.product_id, qty: change, batch_id: o?.batch_id ?? null, cost: l.purchase_price });
+      return { l, extra: more.length - 1 };
+    });
+    const taken = stock.take(more);
+    for (const { l, extra } of plan) {
       const o = l.saleItemId != null ? byId.get(String(l.saleItemId)) : null;
       // eslint-disable-next-line no-unused-vars
       const { view, returnedQty, ...base } = o || {};
-      bump(l.product_id, (o ? num(o.quantity) : 0) - num(l.qty));
+      // Goods added to a medicine line may come out of another batch, which gets a line of its own
+      const parts = extra == null ? [] : taken[extra].filter((p) => !(o && String(p.batch_id ?? '') === String(o.batch_id ?? '')));
+      const first = o ? null : parts.shift() || null;
+      const own = o ? num(l.qty) - parts.reduce((s, p) => s + p.qty, 0) : first ? first.qty : num(l.qty);
+      const boxes = (q) => (l.wholesale ? (parts.length ? { ...l.wholesale, cartons: Math.floor(q / l.wholesale.carton_qty), boxes: q % l.wholesale.carton_qty } : l.wholesale) : {});
+      const batch = (p) => (p?.batch_id != null ? { batch_id: p.batch_id, batch_no: p.batch_no } : {});
       events.push({ entityType: 'sale_item', operation: o ? 'update' : 'create', payload: {
-        ...base, id: l.saleItemId ?? undefined, sale_id: row.id, product_id: l.product_id, product_name: l.name, quantity: l.qty, price: l.price,
-        purchase_price: l.purchase_price, is_custom: l.isCustom ? 1 : 0, created_at: o?.created_at || now, date_created: o?.date_created || now,
-        ...(l.wholesale || {}), // carton and box counts follow the new quantity
+        ...base, id: l.saleItemId ?? undefined, sale_id: row.id, product_id: l.product_id, product_name: l.name, quantity: own, price: l.price,
+        purchase_price: first ? first.cost : l.purchase_price, is_custom: l.isCustom ? 1 : 0, created_at: o?.created_at || now, date_created: o?.date_created || now,
+        ...boxes(own), ...batch(first), // carton and box counts follow the new quantity
       } });
+      for (const p of parts) {
+        events.push({ entityType: 'sale_item', operation: 'create', payload: {
+          sale_id: row.id, product_id: l.product_id, product_name: l.name, quantity: p.qty, price: l.price, purchase_price: p.cost, is_custom: 0, created_at: now, date_created: o?.date_created || now, ...boxes(p.qty), ...batch(p),
+        } });
+      }
     }
-    const products = list('product');
-    for (const [pid, d] of delta) {
-      const p = products.find((x) => String(x.id) === pid);
-      if (p && d) events.push({ entityType: 'product', operation: 'update', payload: { ...p, stock: Math.max(0, num(p.stock) + d), updated_at: now } });
-    }
+    events.push(...editedMoney(sale, total), ...stock.events());
     if (row.customer && Math.abs(total - row.total) > 0.005) {
       const acct = buildCustomerAccount({ customer: row.customer, sales: list('sale'), payments: list('customer_payment'), returns: list('sale_return'), accountTxns: list('account_txn') });
       events.push({ entityType: 'customer', operation: 'update', payload: { ...row.customer, outstanding_balance: r2(acct.totals.invoiceBalance + (total - row.total)), updated_at: now } });
@@ -192,6 +216,7 @@ export function ReturnDialog({ row, onClose }) {
   const [qty, setQty] = useState({});
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  useDesktopApi();
   useEffect(() => { setQty({}); setReason(''); }, [row]);
 
   const returnedOf = useMemo(() => {
@@ -218,7 +243,8 @@ export function ReturnDialog({ row, onClose }) {
     if (!picked.length) return showToast('Choose what is coming back', 'error');
     setBusy(true);
     try {
-      const now = localStamp();
+      await readyFor(picked.map((it) => it.product_id));
+      const now = localStamp(); const stock = shelf(now);
       const returnId = nextId();
       const refundTxn = buildSaleRefundTxn({ saleId: row.id, amount: cash, accounts: list('account'), accountTxns: list('account_txn'), now });
       const events = [{ entityType: 'sale_return', operation: 'create', payload: {
@@ -226,15 +252,14 @@ export function ReturnDialog({ row, onClose }) {
         total_returned: refund, cash_refunded: cash, refund_account_id: refundTxn?.accountId ?? null,
       } }];
       if (refundTxn) events.push(refundTxn.event);
-      const products = list('product');
       for (const it of picked) {
         const q = Math.min(num(qty[it.id]), it.left);
         events.push({ entityType: 'sale_return_item', operation: 'create', payload: {
           return_id: returnId, sale_item_id: it.id, product_id: it.product_id, product_name: it.product_name, quantity: q, price: it.price, date_created: now,
         } });
-        const p = products.find((x) => String(x.id) === String(it.product_id));
-        if (p) events.push({ entityType: 'product', operation: 'update', payload: { ...p, stock: num(p.stock) + q, updated_at: now } });
+        stock.back(it.product_id, q, it.batch_id, it.purchase_price);
       }
+      events.push(...stock.events());
       if (row.customer && offBalance > 0.009) {
         const acct = buildCustomerAccount({ customer: row.customer, sales: list('sale'), payments: list('customer_payment'), returns: list('sale_return'), accountTxns: list('account_txn') });
         events.push({ entityType: 'customer', operation: 'update', payload: { ...row.customer, outstanding_balance: r2(acct.totals.invoiceBalance - offBalance), updated_at: now } });

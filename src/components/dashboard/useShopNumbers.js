@@ -216,18 +216,19 @@ export function useShopNumbers(period, custom) {
   }, [cur]);
 
   const stock = useMemo(() => {
-    let cost = 0; let retail = 0; const attention = [];
+    let cost = 0; let retail = 0; let held = 0; const attention = [];
     for (const p of products) {
       const s = Number(p.stock) || 0;
       if (stockLevel(p, threshold) !== 'ok') attention.push(p);
       if (s <= 0) continue;
+      held += 1;
       const units = p.unit_type === 'gram' ? s / 1000 : (Number(p.carton_qty) > 0 ? s / Number(p.carton_qty) : s);
       cost += Math.min(units * Math.min(Number(p.purchase_price) || 0, 50_000_000), 50_000_000);
       retail += Math.min(units * (Number(p.price) || 0), 50_000_000);
     }
     attention.sort((a, b) => (Number(a.stock) || 0) - (Number(b.stock) || 0));
     const levels = countStockLevels(products, threshold);
-    return { cost, retail, attention, total: products.length, ok: Math.max(0, products.length - levels.low - levels.out), ...levels };
+    return { cost, retail, held, attention, total: products.length, ok: Math.max(0, products.length - levels.low - levels.out), ...levels };
   }, [products, threshold]);
 
   // The same sum as the Customers and Loans pages, worked out from the bills: a saved balance can be out of date.

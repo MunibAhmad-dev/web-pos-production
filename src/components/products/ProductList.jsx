@@ -2,6 +2,7 @@ import { ChevronDown, Eye, MoreHorizontal, PencilLine, SlidersHorizontal, Tag, T
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { pluralWord, productInitials, rs2, toneOf } from '@/components/sales/pos/lines';
 import { cn } from '@/lib/utils';
+import ExpiryMark from '@/components/pharmacy/ExpiryMark';
 import { earns, perUnit, pnum, sellMode, stockState } from './info';
 
 const COLS = '@[640px]:grid-cols-[minmax(0,1fr)_148px_112px_36px] @[900px]:grid-cols-[minmax(0,1fr)_160px_112px_112px_120px_36px]';
@@ -51,7 +52,7 @@ function Menu({ p, on }) {
   );
 }
 
-function Row({ p, on, threshold, problem }) {
+function Row({ p, on, threshold, problem, dates }) {
   const gain = earns(p); const unit = perUnit(p); const mode = sellMode(p);
   const about = [p.category, p.barcode, mode === 'carton' && `${pnum(p.carton_qty)} ${pluralWord(p.box_name || 'box', p.carton_qty)} in a carton`].filter(Boolean);
   const bad = gain && gain.each <= 0;
@@ -63,6 +64,8 @@ function Row({ p, on, threshold, problem }) {
           {/* The whole row opens the product; this button is what the keyboard lands on */}
           <button type="button" onClick={() => on.open(p)} className="block max-w-full truncate text-left text-[14px] font-semibold outline-none after:absolute after:inset-0 focus-visible:after:rounded-[14px] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring">{p.name || 'No name'}</button>
           <p className="mt-0.5 flex min-w-0 gap-x-2.5 text-[12.5px] text-muted-foreground">
+            {!problem && dates && dates.state !== 'ok' && <ExpiryMark days={dates.days} className="shrink-0 py-0" />}
+            {!problem && dates?.someExpired && dates.state !== 'expired' && <span className="shrink-0 font-medium text-rose-700 dark:text-rose-400">Some expired</span>}
             {problem ? <span className="truncate font-medium text-rose-700 dark:text-rose-400">{problem}</span>
               : about.length ? about.map((t, i) => <span key={i} className={cn('tabular-nums', i === about.length - 1 ? 'truncate' : 'shrink-0')}>{t}</span>) : <span>No category</span>}
           </p>
@@ -85,7 +88,7 @@ function Row({ p, on, threshold, problem }) {
   );
 }
 
-export default function ProductList({ rows, shown, onMore, on, threshold, problems, showProblems, empty }) {
+export default function ProductList({ rows, shown, onMore, on, threshold, problems, showProblems, empty, medicines }) {
   if (!rows.length) return empty;
   return (
     <div className="@container">
@@ -93,7 +96,7 @@ export default function ProductList({ rows, shown, onMore, on, threshold, proble
         <span className="pl-[52px]">Product</span><span>Stock</span><span className="hidden text-right @[900px]:block">Cost</span><span className="text-right">Price</span><span className="hidden text-right @[900px]:block">You earn</span><span />
       </div>
       <ul className="divide-y divide-border/45 border-t border-border/50 @[640px]:border-t-0">
-        {rows.slice(0, shown).map((p) => <Row key={p.id} p={p} on={on} threshold={threshold} problem={showProblems ? problems.get(String(p.id)) : null} />)}
+        {rows.slice(0, shown).map((p) => <Row key={p.id} p={p} on={on} threshold={threshold} problem={showProblems ? problems.get(String(p.id)) : null} dates={medicines?.get(String(p.id))} />)}
       </ul>
       {rows.length > shown && (
         <div className="flex items-center justify-center gap-3 border-t border-border/50 p-4">

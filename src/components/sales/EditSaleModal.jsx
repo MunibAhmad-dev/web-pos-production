@@ -4,13 +4,15 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { cn } from '@/lib/utils';
 import { formatInvoiceId } from '../../utils/receipt';
 import { useDataStore } from '../../store/dataStore';
+import { inStock, isMedicine, sellable } from '@/lib/pharmacy';
+import { useStoreFeatures } from '../../hooks/useStoreFeatures';
 import CartLine from './pos/CartLine';
 import { addOne, makeLine, productInitials, rs, rs2, stockInfo, toneOf } from './pos/lines';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
 /** A saved bill line in the shape the New sale page works with (grams stay grams, cartons stay cartons). */
-function toLine(it, product, i) {
+function toLine(it, product, i, lot) {
   const qty = Number(it.quantity) || 0; const cq = Number(it.carton_qty) || 0;
   const unitType = String(product?.unit_type || it.unit_type || '').toLowerCase();
   const isCustom = Boolean(Number(it.is_custom)) || it.product_id == null;
@@ -18,7 +20,8 @@ function toLine(it, product, i) {
     key: `s${it.id ?? i}`, saleItemId: it.id, productId: it.product_id, name: it.product_name, isCustom,
     mode: cq > 0 ? 'wholesale' : unitType === 'gram' ? 'gram' : unitType === 'kg' || !Number.isInteger(qty) ? 'kg' : 'unit',
     unit: product?.unit || 'pcs', qty, unitPrice: Number(it.price) || 0, unitCost: Number(it.purchase_price) || 0,
-    stock: (Number(product?.stock) || 0) + qty, // what this bill holds can stay on it
+    stock: (Number((lot || product)?.stock) || 0) + qty, // what this bill holds can stay on it
+    ...(lot && { batchId: lot.id, batchNo: lot.batch_no || it.batch_no || '', batchExpiry: lot.expiry_date || '' }),
     cartonQty: cq, cartons: cq > 0 ? Math.floor(qty / cq) : 0, boxes: cq > 0 ? r2(qty % cq) : 0,
     boxName: it.box_name || 'box', pieceName: it.piece_name || 'piece', pcsPerBox: Number(it.box_qty) || 0,
   };
@@ -27,6 +30,8 @@ function toLine(it, product, i) {
 /** Change the items, quantities, prices or discount of a saved bill. */
 export default function EditSaleModal({ open, onClose, sale, items, products, onSave, paid = 0, customerName }) {
   const { list } = useDataStore();
+  const { pharmacy: pharmacyOn } = useStoreFeatures();
+  const lots = list('product_batch');
   const wholesaleOn = Boolean(Number(list('settings')?.[0]?.wholesale_module_enabled));
   const [lines, setLines] = useState([]);
   const [discount, setDiscount] = useState('');
@@ -38,12 +43,13 @@ export default function EditSaleModal({ open, onClose, sale, items, products, on
   useEffect(() => {
     if (!open || !sale) return;
     const byId = new Map(products.map((p) => [String(p.id), p]));
-    setLines((items || []).map((it, i) => toLine(it, byId.get(String(it.product_id)), i)));
+    const lotOf = new Map(lots.map((l) => [String(l.id), l]));
+    setLines((items || []).map((it, i) => toLine(it, byId.get(String(it.product_id)), i, it.batch_id != null ? lotOf.get(String(it.batch_id)) : null)));
     setDiscount(Number(sale.discount) ? String(sale.discount) : '');
     setSearch(''); setError('');
   }, [open, sale?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a sync in the background must not undo what is being typed
 
-  const found = useMemo(() => (q ? products.filter((p) => `${p.name} ${p.barcode || ''} ${p.category || ''}`.toLowerCase().includes(q)).slice(0, 6) : []), [products, q]);
+  const found = useMemo(() => (q ? products.filter((p) => `${p.name} ${p.generic_name || ''} ${p.barcode || ''} ${p.category || ''}`.toLowerCase().includes(q)).slice(0, 6) : []), [products, q]);
   const subtotal = r2(lines.reduce((s, l) => s + l.unitPrice * l.qty, 0));
   const off = Math.min(Number(discount) || 0, subtotal);
   const total = r2(subtotal - off);
@@ -53,6 +59,8 @@ export default function EditSaleModal({ open, onClose, sale, items, products, on
   const change = (key, patch) => { setError(''); setLines((all) => all.map((l) => (l.key === key ? { ...l, ...patch } : l))); };
   const remove = (key) => setLines((all) => all.filter((l) => l.key !== key));
   const add = (p) => {
+    const mine = pharmacyOn && isMedicine(p) ? inStock(lots.filter((l) => String(l.product_id) === String(p.id))) : [];
+    if (mine.length && !sellable(mine).length) { setSearch(''); setError(`Every batch of ${p.name} has expired, so it can’t be sold.`); return; }
     const fresh = makeLine(p, wholesaleOn);
     setError(''); setSearch('');
     setLines((all) => {

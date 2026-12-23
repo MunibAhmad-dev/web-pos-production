@@ -1,3 +1,4 @@
+import PinGate from './components/sales/PinGate';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import TabTitle from './components/TabTitle';
 import DashboardGate from './components/DashboardGate';
@@ -56,6 +57,10 @@ import Purchases from './desktop/pages/Purchases';
 import Returns from './desktop/pages/Returns';
 import Loans from './desktop/pages/Loans';
 import Employees from './desktop/pages/Employees';
+import Orders from './desktop/pages/Orders';
+import Recovery from './desktop/pages/Recovery';
+import CustomerPricing from './desktop/pages/CustomerPricing';
+import Partnership from './desktop/pages/Partnership';
 import NotFound from './pages/NotFound';
 
 /**
@@ -104,7 +109,7 @@ export default function AppRoutes() {
         }
       >
         <Route path="/dashboard" element={<DashboardGate><Dashboard /></DashboardGate>} />
-        <Route path="/sales" element={<POSPage />} />
+        <Route path="/sales" element={<PinGate><POSPage /></PinGate>} />
         <Route path="/sales/history" element={<Navigate to="/transactions" replace />} />
         <Route path="/products" element={<ProductsPage />} />
         <Route path="/wholesale" element={<WholesalePricelist />} />
@@ -137,6 +142,10 @@ export default function AppRoutes() {
         <Route path="/invoices" element={<InvoicesPage />} />
         <Route path="/register-history" element={<Navigate to="/cash-register?tab=history" replace />} />
         <Route path="/vendor-reports" element={<DesktopPage><VendorReports /></DesktopPage>} />
+        <Route path="/orders" element={<DesktopPage><Orders /></DesktopPage>} />
+        <Route path="/recovery" element={<DesktopPage><Recovery /></DesktopPage>} />
+        <Route path="/customer-pricing" element={<DesktopPage fill><CustomerPricing /></DesktopPage>} />
+        <Route path="/partnership" element={<DesktopPage><Partnership /></DesktopPage>} />
         <Route path="/repairs" element={<RepairsPage />} />
         <Route path="/about" element={<AboutPage />} />
         <Route path="/activity" element={<ActivityPage />} />

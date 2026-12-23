@@ -138,7 +138,7 @@ export const accountActions = {
         const cid = rows[0].customer_id; const net = owesNet(cid); const amount = total(rows);
         return { data: { kind: 'customer_payment', paymentId: rows[0].id, customerId: cid, party: one('customer', cid)?.name || 'Customer', amount, before: Math.max(0, net), after: Math.max(0, net + amount), parts: rows.length, invoices: rows.map((r) => r.sale_id).filter(Boolean) } };
       }
-      const sale = /^Sale payment received — Sale #(\d+)/.exec(note)?.[1];
+      const sale = /^(?:Sale|DMS Order #.* sale) payment received — Sale #(\d+)/.exec(note)?.[1];
       if (sale) return { data: { kind: 'sale', saleId: Number(sale) } };
     } else {
       const own = mark('VPId') && one('vendor_payment', mark('VPId'));

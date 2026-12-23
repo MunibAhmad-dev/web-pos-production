@@ -17,6 +17,7 @@ export default function date(value) {
     add: (n, u) => date(add(d, { [`${u}s`]: n })), subtract: (n, u) => date(sub(d, { [`${u}s`]: n })),
     hour: (h) => date(setHours(d, h)), minute: (m) => date(setMinutes(d, m)),
     diff: (other) => differenceInCalendarDays(d, other.toDate()),
+    isValid: () => !Number.isNaN(d.getTime()),
     year: () => d.getFullYear(), toISOString: () => d.toISOString(),
   };
 }

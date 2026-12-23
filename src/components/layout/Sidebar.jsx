@@ -1,12 +1,16 @@
+import { licenseOf } from '@/lib/license';
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import { ChevronDown, KeyRound, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { visibleNavGroups } from './navConfig';
 import { useStoreFeatures } from '@/hooks/useStoreFeatures';
+import { useDataStore } from '@/store/dataStore';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 import { Mark } from '@/components/brand/Logo';
+
+/* The desktop app's sidebar: same sizes, order and quiet grey highlight. */
 
 function readSet(key, fallback) {
   try {
@@ -16,7 +20,6 @@ function readSet(key, fallback) {
   return fallback;
 }
 
-/** One row. A soft highlight slides to the page you open. */
 function NavItem({ to, label, icon: Icon, end, collapsed, active, pillId }) {
   const still = useReducedMotion();
   return (
@@ -26,43 +29,63 @@ function NavItem({ to, label, icon: Icon, end, collapsed, active, pillId }) {
       title={collapsed ? label : undefined}
       aria-label={collapsed ? label : undefined}
       className={cn(
-        'group relative flex items-center rounded-[10px] text-[13.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-        collapsed ? 'mx-auto h-10 w-10 justify-center' : 'h-[33px] gap-3 px-2.5 max-lg:h-10 lg:short:h-8',
-        active ? 'font-semibold text-foreground' : 'font-medium text-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground'
+        'group relative flex h-9 items-center rounded-[10px] text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring max-lg:h-11 max-lg:text-[14px]',
+        collapsed ? 'justify-center' : 'gap-3 px-2.5',
+        active ? 'font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
       )}
     >
       {active && (
         <motion.span
           layoutId={pillId}
-          transition={still ? { duration: 0 } : { type: 'spring', stiffness: 520, damping: 42 }}
-          className="absolute inset-0 rounded-[10px] bg-primary/[0.11] dark:bg-primary/[0.15]"
+          transition={still ? { duration: 0 } : { type: 'spring', stiffness: 500, damping: 40 }}
+          className="absolute inset-0 rounded-[10px] bg-foreground/[0.065] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--border)_60%,transparent)] dark:bg-white/[0.08]"
           aria-hidden="true"
         />
       )}
-      <Icon size={17} strokeWidth={active ? 2.1 : 1.8} aria-hidden="true"
-        className={cn('relative shrink-0 transition-colors', active ? 'text-primary' : 'text-foreground/55 group-hover:text-foreground')} />
+      <Icon size={17} strokeWidth={active ? 2.1 : 1.75} aria-hidden="true" className="relative shrink-0" />
       {!collapsed && <span className="relative truncate">{label}</span>}
     </NavLink>
   );
 }
 
-/** How long the license still runs: one quiet line, louder only when it needs renewing. Opens Subscription. */
-function LicenseRow({ user, collapsed, active }) {
-  const lifetime = String(user?.license_plan || '').toLowerCase() === 'lifetime';
-  const days = typeof user?.days_remaining === 'number' ? Math.max(0, user.days_remaining) : null;
-  const urgent = !lifetime && days != null && days <= 3;
-  const warn = !lifetime && days != null && days <= 14;
-  const text = lifetime ? 'Lifetime license' : days == null ? 'Subscription' : days === 0 ? 'License ends today' : `License: ${days} day${days === 1 ? '' : 's'} left`;
-  const tone = urgent ? 'bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-400'
-    : warn ? 'bg-amber-500/10 text-amber-800 hover:bg-amber-500/15 dark:text-amber-400'
-      : active ? 'bg-primary/[0.11] text-foreground dark:bg-primary/[0.15]' : 'text-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground';
+const PLAN_DAYS = { weekly: 7, monthly: 30, yearly: 365 };
+
+/** How long the license still runs. Opens Subscription. */
+function LicenseCard({ user, collapsed }) {
+  const { plan, lifetime, days, ended, revoked } = licenseOf(user);
+  const urgent = revoked || (!lifetime && days != null && days <= 7);
+  const warn = !lifetime && !urgent && days != null && days <= 15;
+  const text = revoked ? 'License stopped' : lifetime ? 'Lifetime license' : days == null ? 'Subscription' : ended ? 'License ended' : `${days} day${days === 1 ? '' : 's'} left`;
+  if (collapsed) {
+    return (
+      <Link to="/subscription" title={text} aria-label={text}
+        className={cn('flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors',
+          urgent ? 'bg-rose-500/10 text-rose-600' : warn ? 'bg-amber-500/10 text-amber-600' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
+        <KeyRound size={16} strokeWidth={1.75} aria-hidden="true" />
+      </Link>
+    );
+  }
+  const share = days == null ? 0 : Math.max(0.02, Math.min(1, days / (PLAN_DAYS[plan] || Math.max(30, days))));
   return (
-    <Link to="/subscription" title={collapsed ? text : undefined} aria-label={collapsed ? text : undefined} aria-current={active ? 'page' : undefined}
-      className={cn('flex items-center rounded-[10px] text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring', tone,
-        collapsed ? 'mx-auto h-10 w-10 justify-center' : 'h-[33px] gap-3 px-2.5 max-lg:h-10 lg:short:h-8')}>
-      <KeyRound size={17} strokeWidth={1.8} aria-hidden="true" className="shrink-0 opacity-80" />
-      {!collapsed && <span className="min-w-0 flex-1 truncate tabular-nums">{text}</span>}
-      {!collapsed && warn && <span className="text-[12px] font-semibold">Renew</span>}
+    <Link to="/subscription"
+      className={cn('block rounded-[14px] border px-3.5 py-3 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+        urgent ? 'border-rose-500/30 bg-rose-500/[0.06] hover:bg-rose-500/10' : warn ? 'border-amber-500/30 bg-amber-500/[0.06] hover:bg-amber-500/10' : 'border-border/60 hover:bg-muted/50')}>
+      <span className="flex items-center justify-between gap-2">
+        <span className="flex min-w-0 items-center gap-2 text-[12.5px] font-semibold">
+          <i className={cn('h-1.5 w-1.5 shrink-0 rounded-full', urgent ? 'bg-rose-500' : warn ? 'bg-amber-500' : 'bg-emerald-500')} aria-hidden="true" />
+          <span className="truncate tabular-nums">{text}</span>
+        </span>
+        {!lifetime && (
+          <span className={cn('text-[11.5px] font-medium', urgent ? 'text-rose-700 dark:text-rose-400' : warn ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground')}>
+            {urgent || warn ? 'Renew' : 'Manage'}
+          </span>
+        )}
+      </span>
+      {!lifetime && days != null && (
+        <span className="mt-2.5 block h-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+          <span className={cn('block h-full rounded-full', urgent ? 'bg-rose-500' : warn ? 'bg-amber-500' : 'bg-foreground/70')} style={{ width: `${share * 100}%` }} />
+        </span>
+      )}
     </Link>
   );
 }
@@ -70,11 +93,8 @@ function LicenseRow({ user, collapsed, active }) {
 export default function SidebarNav({ className = '', collapsible = false, collapsed: collapsedProp, onToggleCollapsed }) {
   const location = useLocation();
   const { user } = useAuth();
-  const features = useStoreFeatures();
-  const groups = visibleNavGroups(features);
-  const mainGroups = groups.filter((g) => g.placement !== 'footer');
-  // The license row opens Subscription, so it needs no row of its own.
-  const footerItems = groups.filter((g) => g.placement === 'footer').flatMap((g) => g.items).filter((i) => i.to !== '/subscription');
+  const { list } = useDataStore();
+  const groups = visibleNavGroups(useStoreFeatures());
   const isCollapsed = collapsible && !!collapsedProp;
   const pillId = collapsible ? 'nav-here' : 'nav-here-phone';
 
@@ -98,7 +118,7 @@ export default function SidebarNav({ className = '', collapsible = false, collap
   const isActive = (to) => location.pathname === to || location.pathname.startsWith(`${to}/`); // /vendors/12 is still Vendors
   // Navigating into a folded section opens it.
   useEffect(() => {
-    const active = mainGroups.find((g) => g.items.some((i) => isActive(i.to)));
+    const active = groups.find((g) => g.items.some((i) => isActive(i.to)));
     if (active && closedGroups.has(active.label)) toggleGroup(active.label);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname]);
@@ -108,62 +128,47 @@ export default function SidebarNav({ className = '', collapsible = false, collap
   useEffect(() => { navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' }); }, [location.pathname]);
 
   const storeName = user?.store_name || 'My store';
+  const logo = list('settings')?.[0]?.store_logo;
 
   return (
-    <motion.div layoutRoot className={cn('flex h-full flex-col bg-card text-foreground', className)} style={collapsible ? { width: isCollapsed ? 72 : 248 } : undefined}>
-      {/* Store */}
-      <div className={cn('flex h-16 shrink-0 items-center', isCollapsed ? 'justify-center' : 'gap-3 pl-4 pr-3')}>
-        <Link to="/dashboard" className="shrink-0 rounded-[12px] outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${storeName}, open the dashboard`}>
-          <span className={cn('relative flex h-9 w-9 items-center justify-center overflow-hidden rounded-[11px] bg-gradient-to-br from-sky-400 to-blue-600 text-white')}>
-            <Mark size={20} className="relative" />
-          </span>
+    <motion.div layoutRoot className={cn('flex h-full flex-col bg-card text-foreground', className)} style={collapsible ? { width: isCollapsed ? 76 : 248 } : undefined}>
+      <div className={cn('flex h-16 shrink-0 items-center', isCollapsed ? 'justify-center px-3' : 'gap-3 px-4')}>
+        <Link to="/dashboard" aria-label={`${storeName}, open the dashboard`}
+          className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[11px] border border-border/70 bg-background shadow-[0_1px_2px_rgba(0,0,0,0.05)] outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {logo ? <img src={logo} alt="" className="h-[22px] w-[22px] object-contain" /> : <Mark size={20} className="text-primary" />}
         </Link>
         {!isCollapsed && (
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[14.5px] font-semibold leading-tight tracking-tight">{storeName}</p>
-            <p className="mt-0.5 truncate text-[12px] leading-tight text-muted-foreground">OsaTech POS</p>
+            <p className="truncate text-[14px] font-semibold leading-tight tracking-tight">OsaTech POS</p>
+            <p className="mt-0.5 truncate text-[11.5px] leading-tight text-muted-foreground">{storeName}</p>
           </div>
         )}
         {!isCollapsed && collapsible && (
-          <button type="button" onClick={toggleSidebar} title="Make the menu narrow" aria-label="Collapse sidebar"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground">
-            <PanelLeftClose size={16} />
+          <button type="button" onClick={toggleSidebar} title="Collapse sidebar" aria-label="Collapse sidebar"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+            <PanelLeftClose size={15} />
           </button>
         )}
       </div>
 
-      {/* Sections */}
-      <motion.nav
-        layoutScroll
-        ref={navRef}
-        aria-label="Main"
-        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-py-6 px-3 pb-3 [mask-image:linear-gradient(to_bottom,transparent,#000_10px,#000_calc(100%-14px),transparent)] [scrollbar-width:none]"
-      >
-        {mainGroups.map((group, gi) => {
+      <motion.nav layoutScroll ref={navRef} aria-label="Main" className="min-h-0 flex-1 scroll-py-4 overflow-y-auto overflow-x-hidden px-3 pb-3 pt-1 [mask-image:linear-gradient(to_bottom,transparent,#000_8px,#000_calc(100%-16px),transparent)] [scrollbar-width:none]">
+        {groups.map((group, gi) => {
           const open = isCollapsed || !closedGroups.has(group.label);
-          const { items } = group;
+          const here = group.items.some((i) => isActive(i.to));
           return (
-            <div key={group.label} className={isCollapsed ? (gi > 0 ? 'pt-2' : 'pt-1') : (gi > 0 ? 'pt-2.5 lg:short:pt-1.5' : 'pt-1')}>
+            <div key={group.label} className={cn(gi > 0 && (isCollapsed ? 'mt-2' : 'mt-4 lg:short:mt-2.5'))}>
               {isCollapsed ? (
-                gi > 0 && <div className="mx-auto mb-2 h-px w-6 bg-border" aria-hidden="true" />
+                gi > 0 && <div className="mx-3 mb-2 h-px bg-border/50" aria-hidden="true" />
               ) : (
-                <button
-                  type="button"
-                  onClick={() => toggleGroup(group.label)}
-                  aria-expanded={open}
-                  className="group/h flex h-[26px] w-full items-center justify-between rounded-lg px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span className="text-[11.5px] font-medium text-muted-foreground transition-colors group-hover/h:text-foreground">{group.label}</span>
-                  <ChevronDown size={13} aria-hidden="true" className={cn('text-muted-foreground/70 opacity-0 transition duration-200 group-hover/h:opacity-100', !open && '-rotate-90 opacity-100')} />
+                <button type="button" onClick={() => toggleGroup(group.label)} aria-expanded={open}
+                  className="group/h flex h-7 w-full select-none items-center justify-between rounded-md px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <span className={cn('text-[11.5px] font-medium tracking-[0.01em] transition-colors', here ? 'text-foreground/80' : 'text-muted-foreground group-hover/h:text-foreground')}>{group.label}</span>
+                  <ChevronDown size={12} aria-hidden="true" className={cn('text-muted-foreground opacity-0 transition-all duration-200 group-hover/h:opacity-100', !open && '-rotate-90 opacity-100')} />
                 </button>
               )}
-              <div className="grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none" style={{ gridTemplateRows: open ? '1fr' : '0fr' }} inert={!open}>
-                <div className={cn('min-h-0', !open && 'overflow-hidden')}>
-                  <div className={cn('grid', isCollapsed ? 'gap-1' : 'gap-px')}>
-                    {items.map((item) => (
-                      <NavItem key={item.to} {...item} collapsed={isCollapsed} active={isActive(item.to)} pillId={pillId} />
-                    ))}
-                  </div>
+              <div className="grid transition-[grid-template-rows] duration-200 ease-in-out motion-reduce:transition-none" style={{ gridTemplateRows: open ? '1fr' : '0fr' }} inert={!open}>
+                <div className={cn('min-h-0 space-y-px', !open && 'overflow-hidden')}>
+                  {group.items.map((item) => <NavItem key={item.to} {...item} collapsed={isCollapsed} active={isActive(item.to)} pillId={pillId} />)}
                 </div>
               </div>
             </div>
@@ -171,29 +176,17 @@ export default function SidebarNav({ className = '', collapsible = false, collap
         })}
       </motion.nav>
 
-      {/* License, settings */}
-      <div className={cn('grid shrink-0 gap-px border-t border-border/70 px-3 pb-3 pt-2', isCollapsed && 'gap-1')}>
-        <LicenseRow user={user} collapsed={isCollapsed} active={isActive('/subscription')} />
+      <div className="shrink-0 border-t border-border/50 p-3">
         {isCollapsed ? (
-          <>
-            {footerItems.filter((i) => i.to === '/settings').map((item) => <NavItem key={item.to} {...item} collapsed active={isActive(item.to)} pillId={pillId} />)}
-            <button type="button" onClick={toggleSidebar} title="Make the menu wide" aria-label="Expand sidebar"
-              className="mx-auto flex h-10 w-10 items-center justify-center rounded-[10px] text-foreground/55 transition-colors hover:bg-foreground/[0.05] hover:text-foreground">
-              <PanelLeftOpen size={17} />
+          <div className="flex flex-col items-center gap-2">
+            <LicenseCard user={user} collapsed />
+            <button type="button" onClick={toggleSidebar} title="Expand sidebar" aria-label="Expand sidebar"
+              className="flex h-9 w-9 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+              <PanelLeftOpen size={16} strokeWidth={1.75} />
             </button>
-          </>
-        ) : (
-          <div className="flex items-center gap-1">
-            {footerItems.map((item) => (item.to === '/settings' ? (
-              <div key={item.to} className="min-w-0 flex-1"><NavItem {...item} active={isActive(item.to)} pillId={pillId} /></div>
-            ) : (
-              <Link key={item.to} to={item.to} title={item.label} aria-label={item.label} aria-current={isActive(item.to) ? 'page' : undefined}
-                className={cn('flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] outline-none max-lg:h-10 max-lg:w-10 transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-                  isActive(item.to) ? 'bg-primary/[0.11] text-primary dark:bg-primary/[0.15]' : 'text-foreground/55 hover:bg-foreground/[0.05] hover:text-foreground')}>
-                <item.icon size={17} strokeWidth={1.8} aria-hidden="true" />
-              </Link>
-            )))}
           </div>
+        ) : (
+          <LicenseCard user={user} />
         )}
       </div>
     </motion.div>

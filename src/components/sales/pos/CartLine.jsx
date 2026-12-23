@@ -1,5 +1,8 @@
 import { useState } from 'react';
-import { Minus, Plus, X } from 'lucide-react';
+import { ChevronDown, Minus, Plus, X } from 'lucide-react';
+import { EXPIRY_TONE, toneOfDays } from '@/components/pharmacy/ExpiryMark';
+import { daysLeft, expiryDay } from '@/lib/pharmacy';
+import { cn } from '@/lib/utils';
 import { pluralWord, rs2 } from './lines';
 
 function Stepper({ value, onDec, onInc, onSet, decimal = false, label }) {
@@ -43,8 +46,16 @@ function PriceInput({ value, onChange, suffix }) {
   );
 }
 
+/** Which batch of a medicine is on the line. On the sales screen it opens the list of batches. */
+function BatchChip({ line, onBatch }) {
+  const text = `${line.batchNo ? `Batch ${line.batchNo}` : 'No batch number'}${line.batchExpiry ? `, expires ${expiryDay(line.batchExpiry)}` : ''}`;
+  const look = cn('mt-1 inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium leading-4 tabular-nums', EXPIRY_TONE[line.batchExpiry ? toneOfDays(daysLeft(line.batchExpiry)) : 'ok']);
+  if (!onBatch) return <span className={look}><span className="truncate">{text}</span></span>;
+  return <button type="button" onClick={() => onBatch(line)} title="Choose another batch" className={cn(look, 'outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring dark:hover:brightness-125')}><span className="truncate">{text}</span><ChevronDown size={12} className="shrink-0" aria-hidden="true" /></button>;
+}
+
 /** One line of the bill: name and amount on top, quantity and price below. */
-export default function CartLine({ line, onChange, onRemove }) {
+export default function CartLine({ line, onChange, onRemove, onBatch }) {
   const set = (patch) => onChange(line.key, patch);
   const remaining = line.isCustom ? null : line.stock - line.qty;
   const short = remaining != null && remaining < 0;
@@ -98,10 +109,12 @@ export default function CartLine({ line, onChange, onRemove }) {
   return (
     <li data-line={line.key} className="border-b border-dashed border-border px-1.5 py-2.5 animate-in fade-in slide-in-from-bottom-2 duration-200 last:border-0 motion-reduce:animate-none">
       <div className="flex items-start gap-2">
-        <p className="min-w-0 flex-1 text-[13.5px] font-semibold leading-snug">
-          <span className="line-clamp-2">{line.name}</span>
-          {line.isCustom && <span className="text-[12px] font-medium text-violet-700 dark:text-violet-300">Custom item</span>}
-        </p>
+        <div className="min-w-0 flex-1 text-[13.5px] font-semibold leading-snug">
+          <p className="line-clamp-2">{line.name}</p>
+          {line.isCustom && <p className="text-[12px] font-medium text-violet-700 dark:text-violet-300">Custom item</p>}
+          {line.ownPrice && <p className="text-[12px] font-medium text-sky-700 dark:text-sky-300">Customer’s own price</p>}
+          {line.batchId != null && <BatchChip line={line} onBatch={onBatch} />}
+        </div>
         <p className="shrink-0 text-[14px] font-semibold leading-snug tabular-nums">{rs2(total)}</p>
         <button type="button" onClick={() => onRemove(line.key)} aria-label={`Remove ${line.name}`}
           className="-mr-1 -mt-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"><X size={14} /></button>
@@ -114,7 +127,7 @@ export default function CartLine({ line, onChange, onRemove }) {
       </div>
       {short && (
         <p className="mt-1.5 text-[12px] font-medium text-amber-800 dark:text-amber-400">
-          Only {line.mode === 'gram' ? `${(Math.max(0, line.stock) / 1000).toLocaleString('en-PK')} kg` : line.mode === 'kg' ? `${Math.max(0, line.stock)} kg` : `${Math.max(0, line.stock)} ${line.mode === 'wholesale' ? pluralWord(line.boxName, Math.max(0, line.stock)) : line.unit}`} in stock
+          Only {line.mode === 'gram' ? `${(Math.max(0, line.stock) / 1000).toLocaleString('en-PK')} kg` : line.mode === 'kg' ? `${Math.max(0, line.stock)} kg` : `${Math.max(0, line.stock)} ${line.mode === 'wholesale' ? pluralWord(line.boxName, Math.max(0, line.stock)) : line.unit}`} {line.batchId != null ? 'in this batch. The rest comes from the next batch, if there is one.' : 'in stock'}
         </p>
       )}
     </li>

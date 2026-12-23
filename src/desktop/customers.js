@@ -17,7 +17,7 @@ const rs = (v) => Math.round(v).toLocaleString('en-PK');
 const lower = (v) => String(v ?? '').toLowerCase();
 const today = () => daysAgo(0);
 const defaultAccount = () => all('account').find((a) => num(a.is_default) === 1)?.id ?? null;
-const invRef = (saleId) => { const s = one('sale', saleId); if (s?.invoice_no != null) registerInvoiceNumber(s.id, s.invoice_no); return formatInvoiceId(saleId, s?.date_created); };
+export const invRef = (saleId) => { const s = one('sale', saleId); if (s?.invoice_no != null) registerInvoiceNumber(s.id, s.invoice_no); return formatInvoiceId(saleId, s?.date_created); };
 const byDate = (field) => (a, b) => at(a[field]) - at(b[field]) || num(a.id) - num(b.id);
 
 // ── What a customer owes ─────────────────────────────────────────────────────
@@ -40,7 +40,8 @@ function split(cid) {
     khatas: by('customer_khata', 'customer_id', cid), khataPayments: all('customer_khata_payment'),
   });
 }
-/** Bills + open custom bills, the desktop's customerOwedNow. */
+/** What is left on the customer's bills, custom bills aside. Below zero when they have paid ahead. */
+export const invoiceBalance = (cid) => r2(account(cid).totals.invoiceBalance);
 /** What a customer owes; below zero when they have paid ahead. */
 export const owesNet = (cid) => { const t = account(cid).totals; return t.invoiceBalance + t.khataDue; };
 const owedNow = (cid) => Math.max(0, owesNet(cid));
@@ -49,7 +50,7 @@ function guardAdvance(amount, cid, allow) {
   if (amount > owed + 1) fail(`This is Rs ${rs(amount - owed)} more than the Rs ${rs(owed)} the customer owes. To keep the extra as an advance, confirm it on the payment screen.`);
 }
 /** Saves the customer's bill balance the way the desktop keeps it (never below 0), so other devices read it too. */
-async function settle(...ids) {
+export async function settle(...ids) {
   for (const cid of new Set(ids.filter((x) => x != null && x !== '').map(String))) {
     const c = raw('customer', cid); if (!c) continue;
     const bal = r2(Math.max(0, account(cid).totals.invoiceBalance));
@@ -83,6 +84,31 @@ function cashOfKhataPayment(amount, title, skip = new Set()) {
 const linkedPaid = (saleId) => sum(by('customer_payment', 'sale_id', saleId), (p) => p.amount);
 const returnedOn = (saleId) => sum(returnsOfSale(saleId), (r) => r.total_returned);
 /** Cash handed back on a bill's returns: the larger of what the returns say and what the cash book shows. */
+/** The cash-book entry made when a bill was paid at the counter, or when a booked order was delivered for cash. */
+const isSaleCash = (note, saleId) => note === `Sale payment received — Sale #${saleId}` || (/^DMS Order #/.test(note || '') && note.endsWith(` sale payment received — Sale #${saleId}`));
+/** The money side of cancelling a bill: its payments, and its entries in the cash book. */
+export function cancelledMoney(saleId) {
+  const events = []; const pays = by('customer_payment', 'sale_id', saleId);
+  // Smart Pay rows stay as money paid in (they just leave this bill); other payments on it are taken back.
+  for (const p of pays.filter((x) => x.payment_group)) events.push(ev('customer_payment', 'update', { ...raw('customer_payment', p.id), sale_id: null }));
+  const direct = pays.filter((x) => !x.payment_group);
+  for (const p of direct) events.push(ev('customer_payment', 'delete', { id: p.id, customer_id: p.customer_id }));
+  // Cash book: the bill's own payment, payments taken on it, and any cash handed back on its returns.
+  const gone = new Set();
+  const drop = (t) => { if (!gone.has(String(t.id))) { gone.add(String(t.id)); events.push(ev('account_txn', 'delete', { id: t.id })); } };
+  ins().filter((t) => t.category === 'sale' && isSaleCash(t.note, saleId)).forEach(drop);
+  for (const p of direct) ins().filter((t) => Math.abs(num(t.amount) - num(p.amount)) < 0.005 && t.note === payNote(p.notes, p.sale_id)).forEach(drop);
+  all('account_txn').filter((t) => t.type === 'out' && t.category === 'sale_return' && t.note === `Return for Sale #${saleId}`).forEach(drop);
+  return events;
+}
+/** A walk-in bill paid in full at the counter: when the bill is edited, its cash entry follows the new total. */
+export function editedMoney(sale, total) {
+  if (sale.customer_id) return [];
+  const t = ins().filter((x) => x.category === 'sale' && isSaleCash(x.note, sale.id)).sort((a, b) => num(b.id) - num(a.id))[0];
+  const oldTotal = num(sale.total);
+  if (!t || Math.abs(num(t.amount) - oldTotal) >= 0.5 || Math.abs(total - oldTotal) < 0.01) return [];
+  return [ev('account_txn', 'delete', { id: t.id }), ev('account_txn', 'create', { ...raw('account_txn', t.id), id: id(), amount: r2(total) })];
+}
 const refundedOn = (saleId) => Math.max(sum(returnsOfSale(saleId), (r) => r.cash_refunded), sum(all('account_txn').filter((t) => t.type === 'out' && t.category === 'sale_return' && t.note === `Return for Sale #${saleId}`), (t) => t.amount));
 const saleUpdate = (s, change) => ev('sale', 'update', { ...raw('sale', s.id), ...change });
 /** Paid / Partial / Pending on a customer's bill, from what is really paid on it (desktop refreshSalePaymentLabel). */
@@ -98,10 +124,10 @@ const itemsOf = (saleId) => by('sale_item', 'sale_id', saleId).slice().sort((a, 
 const returnedQty = (saleItemId) => sum(by('sale_return_item', 'sale_item_id', saleItemId), (r) => r.quantity);
 
 // ── Stock ────────────────────────────────────────────────────────────────────
-const costPerBaseUnit = (price, unitType, cartonQty) => { const p = num(price); if (unitType === 'gram') return p / 1000; const c = num(cartonQty); return c > 0 ? p / c : p; };
+export const costPerBaseUnit = (price, unitType, cartonQty) => { const p = num(price); if (unitType === 'gram') return p / 1000; const c = num(cartonQty); return c > 0 ? p / c : p; };
 const fallbackCost = (pid) => { const p = one('product', pid); return p ? costPerBaseUnit(p.purchase_price, p.unit_type, p.carton_qty) : 0; };
 /** Stock, stock batches and medicine lots changed in one go; each record is sent once with its final numbers. */
-function stockBook(now) {
+export function stockBook(now) {
   const products = stockMoves(); const batches = new Map(); const lots = new Map(); const added = [];
   const copy = (map, type, key) => { const k = String(key); if (!map.has(k)) { const r = raw(type, k); if (!r) return null; map.set(k, { ...r }); } return map.get(k); };
   const batch = (bid) => copy(batches, 'inventory_batch', bid);
@@ -129,6 +155,19 @@ function stockBook(now) {
       return rows.filter((b) => !b.expiry_date || String(b.expiry_date).slice(0, 10) >= d)
         .sort((a, b) => String(a.expiry_date || '9999-99-99').localeCompare(String(b.expiry_date || '9999-99-99')) || at(a.date_added || a.date_created) - at(b.date_added || b.date_created));
     },
+    /**
+     * Ordinary goods: the purchase batches add up to the stock (desktop healStockLots). Sales made here used to leave the
+     * batches alone, so what was sold comes off the oldest ones; stock added without a batch goes to the newest.
+     */
+    alignBatches(pid) {
+      const p = one('product', pid); if (!p || hasLots(pid)) return;
+      const rows = by('inventory_batch', 'product_id', pid).map((b) => batch(b.id)).sort((a, b) => at(a.date_added || a.date_created) - at(b.date_added || b.date_created) || num(a.id) - num(b.id));
+      if (!rows.length) return;
+      for (const b of rows) if (num(b.quantity_remaining) < 0) b.quantity_remaining = 0;
+      let extra = r6(sum(rows, (b) => b.quantity_remaining) - Math.max(0, num(p.stock)));
+      if (extra < 0) { const last = rows.at(-1); last.quantity_remaining = r6(num(last.quantity_remaining) - extra); }
+      else for (const b of rows) { if (extra <= 0) break; const q = Math.min(num(b.quantity_remaining), extra); b.quantity_remaining = r6(num(b.quantity_remaining) - q); extra = r6(extra - q); }
+    },
     addBatch(pid, cost, qty) { added.push(ev('inventory_batch', 'create', { id: id(), product_id: pid, purchase_price: cost, quantity_added: qty, quantity_remaining: qty, date_added: now, date_created: now })); },
     events(others = []) {
       // Only batches and lots whose numbers moved are sent; the walk above copies every one it looks at.
@@ -138,8 +177,8 @@ function stockBook(now) {
     },
   };
 }
-const hasLots = (pid) => by('product_batch', 'product_id', pid).length > 0;
-const lotExists = (lid) => lid != null && !!raw('product_batch', lid);
+export const hasLots = (pid) => by('product_batch', 'product_id', pid).length > 0;
+export const lotExists = (lid) => lid != null && !!raw('product_batch', lid);
 
 // ── Lists ────────────────────────────────────────────────────────────────────
 let balanceCache = { key: null, map: null };
@@ -610,7 +649,7 @@ export const saleActions = {
     const newQty = new Map();
     for (const it of d.items) if (it.product_id && !it.is_custom) newQty.set(String(it.product_id), (newQty.get(String(it.product_id)) || 0) + it.quantity);
     for (const k of new Set([...lotsBy.keys(), ...newQty.keys()])) {
-      const pid = Number(k); const lots = lotsBy.get(k) || []; lotsBy.set(k, lots);
+      const pid = Number(k); const lots = lotsBy.get(k) || []; lotsBy.set(k, lots); book.alignBatches(pid);
       const delta = (newQty.get(k) || 0) - lots.reduce((t, l) => t + l.qty, 0);
       if (Math.abs(delta) < 1e-9) continue;
       if (delta > 0) {
@@ -664,12 +703,7 @@ export const saleActions = {
       }
     }
     const change = { subtotal, discount, total, edited_at: now };
-    // A walk-in bill paid in full at the counter: its cash entry follows the new total.
-    if (!sale.customer_id) {
-      const t = ins().filter((x) => x.category === 'sale' && x.note === `Sale payment received — Sale #${saleId}`).sort((a, b) => num(b.id) - num(a.id))[0];
-      const oldTotal = num(sale.total);
-      if (t && Math.abs(num(t.amount) - oldTotal) < 0.5 && Math.abs(total - oldTotal) >= 0.01) events.push(ev('account_txn', 'delete', { id: t.id }), ev('account_txn', 'create', { ...raw('account_txn', t.id), id: id(), amount: r2(total) }));
-    }
+    events.push(...editedMoney(sale, total));
     const paid = linkedPaid(saleId); const netDue = Math.max(0, total - paid - num(sale.write_off_amount)); const st = lower(sale.status);
     if (['completed', 'paid', 'partial', 'pending'].includes(st)) {
       let status = sale.status;
@@ -745,18 +779,8 @@ export const saleActions = {
       book.product(pid, qty);
       if (it.product_id && lotExists(it.batch_id)) book.lotMove(it.batch_id, qty); else book.addBatch(pid, cost, qty);
     }
-    const pays = by('customer_payment', 'sale_id', saleId);
-    // Smart Pay rows stay as money paid in (they just leave this bill); other payments on it are taken back.
-    for (const p of pays.filter((x) => x.payment_group)) events.push(ev('customer_payment', 'update', { ...raw('customer_payment', p.id), sale_id: null }));
-    const direct = pays.filter((x) => !x.payment_group);
-    for (const p of direct) events.push(ev('customer_payment', 'delete', { id: p.id, customer_id: p.customer_id }));
+    events.push(...cancelledMoney(saleId));
     if (sale.customer_id) events.push(hist(sale.customer_id, 'SALE_CANCELLED', sale.total || 0, sale.id, 'sale', `Sale #${sale.id} cancelled — stock restored for ${lines.length} item(s)`, 'CANCELLED'));
-    // Cash book: the bill's own payment, payments taken on it, and any cash handed back on its returns.
-    const gone = new Set();
-    const drop = (t) => { if (!gone.has(String(t.id))) { gone.add(String(t.id)); events.push(ev('account_txn', 'delete', { id: t.id })); } };
-    ins().filter((t) => t.category === 'sale' && t.note === `Sale payment received — Sale #${saleId}`).forEach(drop);
-    for (const p of direct) ins().filter((t) => Math.abs(num(t.amount) - num(p.amount)) < 0.005 && t.note === payNote(p.notes, p.sale_id)).forEach(drop);
-    all('account_txn').filter((t) => t.type === 'out' && t.category === 'sale_return' && t.note === `Return for Sale #${saleId}`).forEach(drop);
     events.unshift(saleUpdate(sale, { status: 'Cancelled' }));
     await write([...events, ...book.events(events)]);
     await settle(sale.customer_id);

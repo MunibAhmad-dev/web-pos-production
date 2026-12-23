@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { PackageSearch, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import ExpiryMark from '@/components/pharmacy/ExpiryMark';
 import { lineMode, productInitials, qtyBadge, stockInfo, toneOf } from './lines';
 
 const STOCK_TONE = {
@@ -11,7 +12,7 @@ const STOCK_TONE = {
 };
 const STOCK_DOT = { ok: 'bg-emerald-500', low: 'bg-amber-500', out: 'bg-rose-500' };
 export const ROW = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @[560px]:grid-cols-[minmax(0,1fr)_128px_88px_52px] @[700px]:grid-cols-[minmax(0,1fr)_104px_128px_88px_52px]';
-const money = (p) => Math.round(Number(p.price) || 0).toLocaleString('en-PK');
+const money = (p, dates) => Math.round(Number(dates?.price ?? p.price) || 0).toLocaleString('en-PK');
 
 function Stock({ info }) {
   return <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] tabular-nums', STOCK_TONE[info.level])}><span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', STOCK_DOT[info.level])} />{info.text}</span>;
@@ -29,7 +30,19 @@ function AddButton({ name, badge, onClick }) {
   );
 }
 
-const Row = memo(function Row({ p, badge, mode, threshold, onAdd }) {
+/** Medicines only: expired or close to it, and whether a prescription is needed. */
+function MedicineMarks({ p, dates }) {
+  const some = dates?.state !== 'expired' && dates?.someExpired;
+  return (
+    <>
+      {dates && dates.state !== 'ok' && <ExpiryMark days={dates.days} className="py-0" />}
+      {Number(p.requires_prescription) === 1 && <span className="font-medium text-violet-700 dark:text-violet-300">Prescription</span>}
+      {some && <span className="text-rose-700 dark:text-rose-400">Some expired</span>}
+    </>
+  );
+}
+
+const Row = memo(function Row({ p, badge, mode, threshold, onAdd, medicine, dates }) {
   const info = stockInfo(p, mode, threshold);
   return (
     <div onClick={() => onAdd(p)}
@@ -41,6 +54,8 @@ const Row = memo(function Row({ p, badge, mode, threshold, onAdd }) {
           <p className="mt-1 flex h-4 flex-wrap items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-[12px] leading-4 text-muted-foreground">
             {/* One line tall: what does not fit drops out whole instead of being cut. */}
             <span className="@[560px]:hidden"><Stock info={info} /></span>
+            {medicine && <MedicineMarks p={p} dates={dates} />}
+            {medicine && p.generic_name && <span className="hidden @[560px]:inline">{p.generic_name}</span>}
             {mode === 'wholesale' && <span>{p.carton_qty} {p.box_name || 'box'} per carton</span>}
             {p.barcode && <span className="hidden font-mono text-[11.5px] @[560px]:inline">{p.barcode}</span>}
             {/* Faint until you point at the row, so a customer looking at the screen doesn't read it. */}
@@ -51,19 +66,19 @@ const Row = memo(function Row({ p, badge, mode, threshold, onAdd }) {
       <span className="hidden truncate text-[12.5px] text-muted-foreground @[700px]:block">{p.category || 'No category'}</span>
       <span className="hidden @[560px]:flex"><Stock info={info} /></span>
       <span className="hidden text-right @[560px]:block">
-        <span className="text-[15px] font-semibold tracking-tight tabular-nums"><span className="mr-0.5 text-[11px] font-normal text-muted-foreground">Rs</span>{money(p)}</span>
+        <span className="text-[15px] font-semibold tracking-tight tabular-nums"><span className="mr-0.5 text-[11px] font-normal text-muted-foreground">Rs</span>{money(p, dates)}</span>
         {(mode === 'gram' || mode === 'kg') && <span className="block text-[11.5px] leading-tight text-muted-foreground">per kg</span>}
         {mode === 'wholesale' && <span className="block text-[11.5px] leading-tight text-muted-foreground">per carton</span>}
       </span>
       <span className="flex items-center justify-end gap-3">
-        <span className="text-right text-[14px] font-semibold tabular-nums @[560px]:hidden">Rs {money(p)}</span>
+        <span className="text-right text-[14px] font-semibold tabular-nums @[560px]:hidden">Rs {money(p, dates)}</span>
         <AddButton name={p.name} badge={badge} onClick={(e) => { e.stopPropagation(); onAdd(p); }} />
       </span>
     </div>
   );
 });
 
-const Card = memo(function Card({ p, badge, mode, threshold, onAdd }) {
+const Card = memo(function Card({ p, badge, mode, threshold, onAdd, medicine, dates }) {
   const info = stockInfo(p, mode, threshold);
   return (
     <button type="button" onClick={() => onAdd(p)} aria-label={`Add ${p.name}`}
@@ -75,16 +90,17 @@ const Card = memo(function Card({ p, badge, mode, threshold, onAdd }) {
       </span>
       <span className="mt-2.5 line-clamp-2 text-[13.5px] font-semibold leading-snug">{p.name}</span>
       <span className="mt-auto pt-2">
-        <span className="block text-[17px] font-semibold tracking-tight tabular-nums"><span className="mr-0.5 text-[11.5px] font-normal text-muted-foreground">Rs</span>{money(p)}
+        <span className="block text-[17px] font-semibold tracking-tight tabular-nums"><span className="mr-0.5 text-[11.5px] font-normal text-muted-foreground">Rs</span>{money(p, dates)}
           {mode !== 'unit' && <span className="ml-1 text-[11.5px] font-normal text-muted-foreground">{mode === 'wholesale' ? 'a carton' : 'a kg'}</span>}
         </span>
         <span className="mt-0.5 block"><Stock info={info} /></span>
+        {medicine && <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]"><MedicineMarks p={p} dates={dates} /></span>}
       </span>
     </button>
   );
 });
 
-export default function ProductList({ products, view, inCart, wholesaleOn, threshold, onAdd, hasAny, search }) {
+export default function ProductList({ products, view, inCart, wholesaleOn, threshold, onAdd, hasAny, search, medicines }) {
   if (products.length === 0) {
     return (
       <div className="flex h-full min-h-[260px] flex-col items-center justify-center px-6 py-14 text-center">
@@ -97,7 +113,7 @@ export default function ProductList({ products, view, inCart, wholesaleOn, thres
       </div>
     );
   }
-  const props = (p) => ({ p, badge: qtyBadge(inCart.get(String(p.id))), mode: lineMode(p, wholesaleOn), threshold, onAdd });
+  const props = (p) => ({ p, badge: qtyBadge(inCart.get(String(p.id))), mode: lineMode(p, wholesaleOn), threshold, onAdd, medicine: !!medicines?.has(String(p.id)), dates: medicines?.get(String(p.id)) || null });
   return view === 'cards'
     ? <div className="grid grid-cols-2 gap-2.5 p-3 @[480px]:grid-cols-[repeat(auto-fill,minmax(156px,1fr))]">{products.map((p) => <Card key={p.id} {...props(p)} />)}</div>
     : <div className="grid gap-0.5 p-2">{products.map((p) => <Row key={p.id} {...props(p)} />)}</div>;

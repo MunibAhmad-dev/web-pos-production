@@ -4,7 +4,10 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { pluralWord, rs2 } from '@/components/sales/pos/lines';
 import { useDataStore } from '@/store/dataStore';
 import { useToast } from '@/context/ToastContext';
+import { batchActions } from '@/desktop/pharmacy';
+import { EXPIRY_TONE, toneOfDays } from '@/components/pharmacy/ExpiryMark';
 import { localStamp } from '@/lib/customerAccount';
+import { byExpiry, daysLeft, expiryDay, isExpired } from '@/lib/pharmacy';
 import { cn } from '@/lib/utils';
 import { amountText, costOf, pnum, sellMode, stockState } from './info';
 import { ProductTile, Stock } from './ProductList';
@@ -65,24 +68,32 @@ function Adjust({ p, threshold, onSaved, onBack }) {
   const [why, setWhy] = useState(() => REASONS[0]);
   const [a, setA] = useState(''); const [b, setB] = useState(''); // kg / pieces / cartons, and loose boxes
   const [note, setNote] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  useEffect(() => setError(''), [why, a, b]);
+  // A medicine is corrected batch by batch: the damaged ones came out of one of them
+  const lots = list('product_batch').filter((l) => String(l.product_id) === String(p.id)).sort(byExpiry);
+  const held = lots.filter((l) => pnum(l.stock) > 0);
+  const [lotId, setLotId] = useState(() => (held.find(isExpired) || held[0] || lots[0])?.id ?? null);
+  const lot = lots.find((l) => String(l.id) === String(lotId)) || null;
+  const pickable = held.length ? held : lots.slice(0, 4);
+  useEffect(() => setError(''), [why, a, b, lotId]);
 
   const mode = sellMode(p); const per = pnum(p.carton_qty); const stock = pnum(p.stock); const boxName = p.box_name || 'box';
   const typed = a !== '' || b !== '';
   const amount = r3(mode === 'gram' ? pnum(a) * 1000 : mode === 'carton' ? pnum(a) * per + pnum(b) : pnum(a));
-  const change = !typed ? 0 : why.key === 'count' ? r3(amount - stock) : why.key === 'found' ? amount : -amount;
+  const inHand = lot ? pnum(lot.stock) : stock;
+  const change = !typed ? 0 : why.key === 'count' ? r3(amount - inHand) : why.key === 'found' ? amount : -amount;
   const after = r3(stock + change); const cost = costOf(p, change);
   const unit = mode === 'gram' || mode === 'kg' ? 'kg' : p.unit && p.unit !== 'pcs' ? p.unit : 'pieces';
 
   const save = async () => {
     if (busy) return;
     if (!typed || (why.key !== 'count' && !(amount > 0))) { setError('Enter how many.'); return; }
-    if (change === 0) { setError('That is what the stock already says, so there is nothing to change.'); return; }
-    if ((why.key === 'damaged' || why.key === 'stolen') && after < 0) { setError(stock > 0 ? `You only have ${amountText(p, stock)}. If more is gone, choose “I counted it”.` : 'There is nothing left to take off. Choose “I counted it” to set the real stock.'); return; }
+    if (change === 0) { setError(`That is what the ${lot ? 'batch' : 'stock'} already says, so there is nothing to change.`); return; }
+    if ((why.key === 'damaged' || why.key === 'stolen') && inHand + change < 0) { setError(inHand > 0 ? `${lot ? 'This batch only has' : 'You only have'} ${amountText(p, inHand)}. If more is gone, choose “I counted it”.` : 'There is nothing left to take off. Choose “I counted it” to set the real stock.'); return; }
     setBusy(true);
     try {
       const now = localStamp(); const latest = list('product').find((x) => String(x.id) === String(p.id)) || p;
-      await pushBatch([
+      if (lot) await batchActions.adjust(lot.id, change, why.type, note.trim());
+      else await pushBatch([
         { entityType: 'stock_adjustment', operation: 'create', payload: { product_id: p.id, quantity: change, type: why.type, reason: note.trim(), date_created: now, created_at: now } },
         { entityType: 'product', operation: 'update', payload: { ...latest, stock: r3(pnum(latest.stock) + change), updated_at: now } },
       ]);
@@ -113,8 +124,23 @@ function Adjust({ p, threshold, onSaved, onBack }) {
           </div>
         </fieldset>
 
+        {lot && (
+          <fieldset>
+            <legend className="mb-2 text-[13px] font-medium">Which batch?</legend>
+            <div className="flex flex-wrap gap-2">
+              {pickable.map((l) => (
+                <label key={l.id} className={cn('cursor-pointer rounded-[14px] border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring', l === lot ? 'border-primary bg-primary/[0.06] ring-1 ring-primary' : 'border-border hover:bg-muted/50')}>
+                  <input type="radio" name="batch" className="sr-only" checked={l === lot} onChange={() => setLotId(l.id)} />
+                  <span className="block text-[13.5px] font-medium">{l.batch_no || 'No batch number'}, {pnum(l.stock).toLocaleString('en-PK')} left</span>
+                  <span className={cn('mt-1 inline-block rounded-full px-2 text-[11.5px] font-medium leading-5 tabular-nums', EXPIRY_TONE[toneOfDays(daysLeft(l.expiry_date))])}>{!l.expiry_date ? 'No expiry date' : `${isExpired(l) ? 'Expired' : 'Expires'} ${expiryDay(l.expiry_date)}`}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
         <div>
-          <p className="mb-2 text-[13px] font-medium">{mode === 'gram' || mode === 'kg' ? why.ask.replace('How many are', 'How much is').replace('How many were', 'How much was').replace('How many', 'How much') : why.ask}</p>
+          <p className="mb-2 text-[13px] font-medium">{mode === 'gram' || mode === 'kg' ? why.ask.replace('How many are', 'How much is').replace('How many were', 'How much was').replace('How many', 'How much') : why.ask}{lot && pnum(lot.stock) > 0 && why.key !== 'count' && why.key !== 'found' && <button type="button" onClick={() => setA(String(pnum(lot.stock)))} className="ml-2 rounded-full px-2 text-[12.5px] text-primary underline underline-offset-[3px] outline-none focus-visible:ring-2 focus-visible:ring-ring">All {pnum(lot.stock).toLocaleString('en-PK')}</button>}</p>
           <div className="flex gap-2">
             <Amount key={why.key} autoFocus value={a} onChange={setA} onEnter={save} label={mode === 'carton' ? 'Cartons' : 'Amount'} tail={mode === 'carton' ? pluralWord('carton', a) : unit} />
             {mode === 'carton' && <Amount value={b} onChange={setB} onEnter={save} label={`Loose ${pluralWord(boxName, 2)}`} tail={pluralWord(boxName, b)} />}

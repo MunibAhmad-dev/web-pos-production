@@ -30,7 +30,7 @@ function quickAmounts(total) {
  * Matches the desktop checkout: cash can be over-tendered (change shown, only the bill is
  * recorded); anything left unpaid goes on the customer's udhaar and needs a customer.
  */
-export default function CheckoutModal({ open, onClose, onConfirm, total: liveTotal, itemCount: liveCount = 0, customers = [], balances, accounts = [], onAddCustomer, initialCustomerId = '', initialMethod = 'cash' }) {
+export default function CheckoutModal({ open, onClose, onConfirm, total: liveTotal, itemCount: liveCount = 0, customers = [], balances, accounts = [], onAddCustomer, onCustomer, initialCustomerId = '', initialMethod = 'cash' }) {
   // Snapshot of the bill when the dialog opens — the cart is cleared as the sale completes,
   // and the closing dialog must not flash Rs. 0 / a wrong change amount.
   const [snap, setSnap] = useState({ total: liveTotal, itemCount: liveCount });
@@ -63,6 +63,13 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
 
   // A customer created from inside checkout becomes the selected one.
   useEffect(() => { if (open && initialCustomerId) setCustomerId(initialCustomerId); }, [initialCustomerId, open]);
+
+  // Another customer can have their own prices, which changes the bill while this is open.
+  useEffect(() => {
+    if (!open || submitting || !(liveTotal > 0) || liveTotal === total) return;
+    setSnap({ total: liveTotal, itemCount: liveCount });
+    setReceived((v) => (v === String(total) ? String(liveTotal) : v));
+  }, [open, submitting, liveTotal, liveCount, total]);
 
   const pickMethod = (m) => {
     setMethod(m); setError('');
@@ -158,7 +165,7 @@ export default function CheckoutModal({ open, onClose, onConfirm, total: liveTot
                 <span className="text-xl font-bold tabular-nums text-amber-800 dark:text-amber-300">{rs(due)}</span>
               </div>
               <div className="flex gap-2">
-                <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} aria-label="Customer"
+                <select value={customerId} onChange={(e) => { setCustomerId(e.target.value); onCustomer?.(e.target.value); }} aria-label="Customer"
                   className="flex-1 min-w-0 h-10 rounded-lg border border-border bg-background px-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/25">
                   <option value="">Choose customer…</option>
                   {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}

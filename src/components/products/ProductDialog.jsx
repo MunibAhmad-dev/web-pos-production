@@ -5,6 +5,9 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { TILL } from '@/components/sales/pos/OrderPanel';
 import { rs2 } from '@/components/sales/pos/lines';
 import { useDataStore } from '@/store/dataStore';
+import Batches from '@/components/pharmacy/Batches';
+import { isMedicine } from '@/lib/pharmacy';
+import { useStoreFeatures } from '@/hooks/useStoreFeatures';
 import { WINDOW_DAYS } from '@/store/idb';
 import { parseDate } from '@/lib/customerAccount';
 import { isCancelled } from '@/lib/ledger';
@@ -84,6 +87,9 @@ export default function ProductDialog({ product: p, open, onClose, onPrev, onNex
   const allBatches = list('inventory_batch');
   // Oldest first: that is the order they are sold in
   const batches = useMemo(() => (open && p ? allBatches.filter((b) => String(b.product_id) === String(p.id) && pnum(b.quantity_remaining) > 0).sort((a, b) => (+(parseDate(a.date_added) || 0) || 0) - (+(parseDate(b.date_added) || 0) || 0) || pnum(a.id) - pnum(b.id)) : []), [allBatches, open, p]);
+  const { pharmacy } = useStoreFeatures();
+  // Medicines are counted in batches; everything else by delivery
+  const byBatch = !!p && isMedicine(p) && (pharmacy || list('product_batch').some((l) => String(l.product_id) === String(p.id)));
   const { moves, sold30, earned30 } = useStockMoves(p, open);
   const [limit, setLimit] = useState(8);
   const [asked, setAsked] = useState(false);
@@ -105,7 +111,7 @@ export default function ProductDialog({ product: p, open, onClose, onPrev, onNex
     ['Second barcode', p.barcode && p.barcode2], ['Name in Urdu', p.urdu_name],
     ['Generic name', p.generic_name], ['Strength', p.strength], ['Type', p.medicine_type], ['Made by', p.manufacturer], ['Prescription', Number(p.requires_prescription) === 1 && 'Needed'],
     ['Brand', p.brand], ['Quality', p.quality_grade], ['Comes from', p.country_of_origin],
-    ['Made on', p.production_date && day(p.production_date)], ['Expires', p.expiry_date && day(p.expiry_date)], ['Note', p.description],
+    ['Made on', p.production_date && day(p.production_date)], ['Expires', !byBatch && p.expiry_date && day(p.expiry_date)], ['Note', p.description],
     ...custom.map((f) => [f.name || 'Detail', [f.value, f.notes && `(${f.notes})`].filter(Boolean).join(' ')]),
   ].filter(([, v]) => v);
 
@@ -146,6 +152,8 @@ export default function ProductDialog({ product: p, open, onClose, onPrev, onNex
             <Figure label="Sold in 30 days" value={sold30 > 0 ? amountText(p, sold30) : 'None'} note={sold30 > 0 ? `earned ${earned30 < 0 ? '−' : ''}${rs2(Math.round(Math.abs(earned30)))}` : undefined} />
           </dl>
 
+          {byBatch && <Batches key={p.id} product={p} />}
+
           {code ? <Sticker code={String(code)} onLabel={() => on.label(p)} /> : (
             <button type="button" onClick={() => on.edit(p)} className="flex w-full items-center justify-between gap-3 rounded-[18px] border border-dashed border-border px-5 py-4 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring">
               <span><span className="block text-[13.5px] font-medium">No barcode yet</span><span className="block text-[12.5px] text-muted-foreground">Add one to scan it at the counter and print labels.</span></span>
@@ -159,7 +167,7 @@ export default function ProductDialog({ product: p, open, onClose, onPrev, onNex
             </dl>
           )}
 
-          {batches.length > 0 && (
+          {!byBatch && batches.length > 0 && (
             <section>
               <h3 className="text-[14px] font-semibold">Deliveries still on the shelf</h3>
               <p className="mt-0.5 text-[12.5px] text-muted-foreground">The oldest one is sold first.</p>

@@ -10,10 +10,8 @@ import {
   Users,
   UserCog,
   Wallet,
-  Landmark,
-  Banknote,
-  CalendarCheck,
-  CreditCard,
+    Banknote,
+    CreditCard,
   Receipt,
   BarChart3,
   TrendingUp,
@@ -25,14 +23,17 @@ import {
   Wrench,
   ListChecks,
   KeyRound,
+  PackageCheck,
+  HandCoins,
+  Tag,
+  Handshake,
 } from 'lucide-react';
 
 // Pages that live inside another screen (Inventory and Wholesale price list → Products, Vendor reports → Vendors,
 // Route book and Payment reminders → Customers) are opened from there, like on the desktop.
 // Sidebar sections — same groups, order and names as the desktop app so staff who use both
 // find things in the same place. `when` hides an item/group unless that module or setting is on
-// (read from the shop's synced settings — see useStoreFeatures). `placement: 'footer'` groups are
-// pinned at the bottom of the sidebar; every item stays searchable in the command palette.
+// (read from the shop's synced settings — see useStoreFeatures).
 export const navGroups = [
   {
     label: 'Core',
@@ -57,6 +58,16 @@ export const navGroups = [
     when: 'mobile',
     items: [
       { to: '/repairs', label: 'Repairs & Jobs', icon: Wrench },
+    ],
+  },
+  {
+    label: 'Distribution',
+    when: 'dms',
+    items: [
+      { to: '/orders', label: 'Order Booking', icon: PackageCheck, keywords: 'dms order salesman booking' },
+      { to: '/recovery', label: 'Route Recovery', icon: HandCoins, keywords: 'dms recovery collect cash route' },
+      { to: '/customer-pricing', label: 'Customer Pricing', icon: Tag, keywords: 'special price fixed rate customer' },
+      { to: '/partnership', label: 'Partnership & Profit', icon: Handshake, keywords: 'partner share drawings profit' },
     ],
   },
   {
@@ -88,7 +99,6 @@ export const navGroups = [
   },
   {
     label: 'System',
-    placement: 'footer',
     items: [
       { to: '/settings', label: 'Settings', icon: Settings },
       { to: '/activity', label: 'Activity log', icon: ListChecks },

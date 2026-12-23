@@ -57,7 +57,7 @@ export default function CustomerPicker({ customers, balances, value, onChange, o
               onKeyDown={(e) => { if (e.key === 'Enter' && q.trim() && rows[0]) choose(String(rows[0].id)); }}
               className="h-9 w-full rounded-[10px] bg-muted/60 pl-8 pr-2 text-[13.5px] outline-none focus:ring-2 focus:ring-ring/40" />
           </div>
-          <ul className="max-h-64 overflow-y-auto p-1 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]">
+          <ul className="max-h-64 overflow-y-auto p-1">
             {!q.trim() && (
               <li>
                 <button type="button" onClick={() => choose('')} className="flex h-10 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13.5px] hover:bg-muted">

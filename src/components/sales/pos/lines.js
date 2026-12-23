@@ -50,6 +50,31 @@ export function makeLine(p, wholesaleOn) {
   return { ...base, qty: 1, unitPrice: price, unitCost: cost };
 }
 
+/** A medicine sold from one of its batches: that batch's price, cost and stock. */
+export function makeLotLine(p, lot, wholesaleOn) {
+  const line = makeLine({ ...p, price: Number(lot.sale_price) > 0 ? lot.sale_price : p.price }, wholesaleOn);
+  return { ...line, key: `${p.id}_b${lot.id}`, unitCost: Number(lot.purchase_price) || line.unitCost, stock: Number(lot.stock) || 0, batchId: lot.id, batchNo: lot.batch_no || '', batchExpiry: lot.expiry_date || '' };
+}
+
+/** A line at the customer's own price, which is set the way the product's price is: per carton, per kilo or per piece. */
+export function withOwnPrice(l, price) {
+  const unitPrice = l.mode === 'wholesale' ? price / l.cartonQty : l.mode === 'gram' ? price / 1000 : price;
+  return { ...l, unitPrice, normalPrice: l.ownPrice ? l.normalPrice : l.unitPrice, ownPrice: true };
+}
+
+/** What is on the bill per product: a medicine can be there in several batches. */
+export function byProduct(lines) {
+  const m = new Map();
+  for (const l of lines) {
+    if (l.isCustom) continue;
+    const k = String(l.productId); const had = m.get(k);
+    if (!had) { m.set(k, l); continue; }
+    const qty = Math.round((had.qty + l.qty) * 1000) / 1000;
+    m.set(k, { ...had, qty, ...(had.mode === 'wholesale' && { cartons: Math.floor(qty / had.cartonQty), boxes: qty % had.cartonQty }) });
+  }
+  return m;
+}
+
 /** One more of a product that is already on the bill. */
 export function addOne(l) {
   if (l.mode === 'wholesale') return { ...l, cartons: l.cartons + 1, qty: (l.cartons + 1) * l.cartonQty + l.boxes };

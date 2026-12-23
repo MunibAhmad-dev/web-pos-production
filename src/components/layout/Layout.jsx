@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { licenseOf } from '@/lib/license';
+import { useState, useEffect, useLayoutEffect } from 'react';
+import { Outlet, useLocation, useNavigationType } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
+import PageGuard from './PageGuard';
 import CommandPalette from './CommandPalette';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { navGroups } from './navConfig';
@@ -10,8 +12,8 @@ import { useAuth } from '@/context/AuthContext';
 import { AlertTriangle } from 'lucide-react';
 import CloudNotices from '@/components/cloud/CloudNotices';
 
-function LicenseBanner({ days }) {
-  const isRed = days <= 3;
+function LicenseBanner({ license }) {
+  const { days, ended, revoked } = license; const isRed = ended || revoked || days <= 3;
   return (
     <div
       className="flex shrink-0 items-center gap-3 px-6 py-2.5 text-sm font-medium text-white"
@@ -19,10 +21,8 @@ function LicenseBanner({ days }) {
     >
       <AlertTriangle size={15} className="shrink-0 opacity-90" />
       <span>
-        <strong>License Expiring Soon</strong>
-        {' — '}
-        {days > 0 ? `${days}d remaining` : 'expires today'}
-        {' — renew to avoid lockout'}
+        <strong>{revoked ? 'Your license was stopped.' : ended ? 'Your license date has passed.' : `Your license ends in ${days} day${days === 1 ? '' : 's'}.`}</strong>
+        <span className="max-sm:hidden"> {revoked ? 'Message OsaTech to switch it on again.' : ended ? 'Renew it, or tell OsaTech if your counter PC already has a new key.' : 'Renew to keep selling without a break.'}</span>
       </span>
       <a
         href="https://wa.me/923298748232?text=Hi+OsaTech%2C+I+need+to+renew+my+POS+license."
@@ -30,7 +30,7 @@ function LicenseBanner({ days }) {
         rel="noreferrer"
         className="ml-auto shrink-0 rounded-lg border border-white/30 px-3 py-1 text-xs font-bold hover:bg-white/15 transition-colors"
       >
-        Renew Now →
+        {revoked ? 'Message OsaTech' : 'Renew now'}
       </a>
     </div>
   );
@@ -48,7 +48,8 @@ const titleMap = navGroups
 export default function Layout() {
   const { user } = useAuth();
   const reminder = useUdharReminder();
-  const licenseWarning = typeof user?.days_remaining === 'number' && user.days_remaining <= 14;
+  const license = licenseOf(user);
+  const licenseWarning = license.revoked || license.ended || (license.days != null && license.days <= 14);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -65,13 +66,17 @@ export default function Layout() {
     setSidebarOpen(false);
   }, [location.pathname]);
 
+  // A page opens at its top; going back returns to where it was left
+  const how = useNavigationType();
+  useLayoutEffect(() => { if (how !== 'POP') window.scrollTo(0, 0); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
-    <div className="flex min-h-screen overflow-hidden bg-background">
+    <div className="flex min-h-screen overflow-x-clip bg-background">
       <aside
-        style={{ width: sidebarCollapsed ? 72 : 248 }}
+        style={{ width: sidebarCollapsed ? 76 : 248 }}
         className="hidden shrink-0 transition-[width] duration-200 ease-in-out lg:block"
       >
-        <Sidebar className="fixed h-screen border-r border-border/70 transition-[width] duration-200 ease-in-out" collapsible collapsed={sidebarCollapsed} onToggleCollapsed={setSidebarCollapsed} />
+        <Sidebar className="fixed h-screen border-r border-border/50 transition-[width] duration-200 ease-in-out" collapsible collapsed={sidebarCollapsed} onToggleCollapsed={setSidebarCollapsed} />
       </aside>
 
       <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
@@ -88,11 +93,11 @@ export default function Layout() {
           title={title}
           udharCount={reminder.dueSales?.length || 0}
         />
-        {licenseWarning && <LicenseBanner days={user.days_remaining} />}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+        {licenseWarning && <LicenseBanner license={license} />}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8">
           <div className="mx-auto w-full max-w-screen-2xl">
             <CloudNotices />
-            <Outlet />
+            <PageGuard page={location.pathname}><Outlet /></PageGuard>
           </div>
         </main>
       </div>

@@ -134,12 +134,12 @@ export default function StockValuationReport({ onClose, storeName }) {
 
     return createPortal(<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-2 sm:p-4 backdrop-blur-[3px]" onClick={e => { if (e.target === e.currentTarget)
         onClose(); }}>
-      <div role="dialog" aria-label={title} className="flex h-[94dvh] w-full max-w-[1280px] flex-col overflow-hidden rounded-[28px] border border-border/60 bg-background shadow-[0_40px_120px_-30px_rgba(0,0,0,0.6)]">
+      <div role="dialog" aria-label={title} className="flex h-[94dvh] w-full max-w-[1280px] flex-col overflow-hidden max-sm:overflow-y-auto rounded-[28px] border border-border/60 bg-background shadow-[0_40px_120px_-30px_rgba(0,0,0,0.6)]">
         {/* header */}
-        <div className="flex flex-wrap items-center gap-3 border-b border-border/60 px-6 py-4">
-          <div className="min-w-0 flex-1">
+        <div className="relative flex flex-wrap items-center gap-3 border-b border-border/60 px-4 py-4 sm:px-6">
+          <div className="min-w-0 flex-1 max-sm:basis-full max-sm:pr-10">
             <h2 className="text-[20px] font-semibold tracking-tight">{title}</h2>
-            <p className="text-[12.5px] text-muted-foreground">Every product's stock at purchase, retail{ws ? ' and wholesale' : ''} price · {dateStr}</p>
+            <p className="text-[12.5px] text-muted-foreground">{ws ? 'Every product’s stock at purchase, retail and wholesale price' : 'Every product’s stock at purchase and retail price'} · {dateStr}</p>
           </div>
           <button type="button" onClick={() => run('pdf', () => api.saveInvoicePdf(reportHtml()), 'PDF saved.')} disabled={!!busy || loading} className="flex h-9 items-center gap-1.5 rounded-full border border-border/70 px-3.5 text-[12.5px] font-medium hover:bg-muted disabled:opacity-50">
             {busy === 'pdf' ? <Loader2 size={14} className="animate-spin"/> : <Download size={14}/>} PDF
@@ -150,20 +150,20 @@ export default function StockValuationReport({ onClose, storeName }) {
           <button type="button" onClick={() => run('print', () => api.printViaElectronDialog(reportHtml()), 'Sent to print.')} disabled={!!busy || loading} className="flex h-9 items-center gap-1.5 rounded-full bg-foreground px-4 text-[12.5px] font-medium text-background disabled:opacity-50">
             {busy === 'print' ? <Loader2 size={14} className="animate-spin"/> : <Printer size={14}/>} Print
           </button>
-          <button type="button" onClick={onClose} aria-label="Close" className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"><X size={16}/></button>
+          <button type="button" onClick={onClose} aria-label="Close" className="flex h-9 w-9 max-sm:absolute max-sm:right-3 max-sm:top-3 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"><X size={16}/></button>
         </div>
 
         {/* totals */}
-        <div className={cn('grid gap-2.5 border-b border-border/50 px-6 py-4 grid-cols-2 md:grid-cols-3', ws ? 'xl:grid-cols-6' : 'xl:grid-cols-5')}>
-          {sm ? tiles.map(t => (<div key={t.k} className="rounded-[18px] border border-border/60 bg-card px-4 py-3">
+        <div className={cn('grid gap-2.5 border-b border-border/50 px-4 py-4 sm:px-6 grid-cols-2 md:grid-cols-3', ws ? 'xl:grid-cols-6' : 'xl:grid-cols-5')}>
+          {sm ? tiles.map(t => (<div key={t.k} className="rounded-[18px] border border-border/60 bg-card px-3.5 py-3 sm:px-4">
               <p className="text-[11.5px] font-medium text-muted-foreground">{t.k}</p>
-              <p className={cn('mt-1 text-[19px] font-semibold tabular-nums tracking-tight', t.good && 'text-emerald-600 dark:text-emerald-400', t.bad && 'text-rose-600 dark:text-rose-400')}>{t.v}</p>
+              <p className={cn('mt-1 text-[17px] font-semibold tabular-nums sm:text-[19px] tracking-tight', t.good && 'text-emerald-600 dark:text-emerald-400', t.bad && 'text-rose-600 dark:text-rose-400')}>{t.v}</p>
               <p className="truncate text-[11px] text-muted-foreground" title={t.s}>{t.s}</p>
             </div>)) : Array.from({ length: 5 }).map((_, i) => <div key={i} className="h-[82px] animate-pulse rounded-[18px] bg-muted"/>)}
         </div>
 
         {/* filters */}
-        <div className="flex flex-wrap items-center gap-2 px-6 py-3">
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3 sm:px-6">
           <div className="relative min-w-[220px] flex-1">
             <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"/>
             <input value={q} onChange={e => onSearch(e.target.value)} placeholder="Product, brand or barcode" className="h-9 w-full rounded-full border border-border/70 bg-background pl-9 pr-3 text-[13px] outline-none focus:border-foreground/30"/>
@@ -185,7 +185,7 @@ export default function StockValuationReport({ onClose, storeName }) {
         </div>
 
         {/* table */}
-        <div className="min-h-0 flex-1 overflow-auto px-6 pb-2">
+        <div className="min-h-0 flex-1 overflow-auto px-4 pb-2 max-sm:flex-none sm:px-6">
           <div className="min-w-[860px] overflow-hidden rounded-[18px] border border-border/60">
             <div className={cn('sticky top-0 z-[1] grid gap-3 border-b border-border/60 bg-muted/80 px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground backdrop-blur', gridCols)}>
               <span>Product</span><span className="text-right">Qty</span><span className="text-right">Cost</span><span className="text-right">Retail</span>{ws && <span className="text-right">Wholesale</span>}

@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, LayoutGrid, List as ListIcon, PackagePlus, ScanLine, Search, ShoppingBag, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useDataStore } from '../../store/dataStore';
@@ -13,12 +13,17 @@ import ReceiptModal from '../../components/sales/ReceiptModal';
 import CustomerFormModal from '../../components/customers/CustomerFormModal';
 import OrderPanel, { TILL } from '@/components/sales/pos/OrderPanel';
 import ProductList, { ROW } from '@/components/sales/pos/ProductList';
-import { addOne, makeLine, rs2 } from '@/components/sales/pos/lines';
+import BatchPicker from '@/components/pharmacy/BatchPicker';
+import { addOne, byProduct, makeLine, makeLotLine, rs2, withOwnPrice } from '@/components/sales/pos/lines';
+import { daysLeft, expiryDay, expiryState, groupLots, inStock, isExpired, isMedicine, readPack, SOON } from '@/lib/pharmacy';
+import { checkDates, readyFor, shelf } from '@/desktop/pharmacy';
+import { useDesktopApi } from '@/desktop/records';
 import { customerBalances } from '@/lib/customerBalances';
 import { cn } from '@/lib/utils';
 import { whoAmI } from '@/lib/activity';
 
 const PAGE = 60;
+const NO_LOTS = [];
 // A phone would open its keyboard over the products.
 const hasKeyboard = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: fine)').matches;
 
@@ -38,11 +43,16 @@ export default function POSPage() {
   const { list, pushBatch, pushEntity, nextId, historyLoaded, collections } = useDataStore();
   const { showToast } = useToast();
   const lowAt = useLowStockThreshold();
-  const { wholesale: wholesaleOn } = useStoreFeatures();
+  const { wholesale: wholesaleOn, pharmacy: pharmacyOn } = useStoreFeatures();
+  useDesktopApi(); // checkout takes stock by the counter app's rules
   const searchRef = useRef(null);
 
   // A to Z, so a product is always in the same place.
   const products = useMemo(() => [...(collections.product?.values() || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true, sensitivity: 'base' })), [collections.product]);
+  // Medicines: their batches in the order they sell, and which ones have expired or are close to it
+  const lots = list('product_batch');
+  const lotsOf = useMemo(() => (pharmacyOn ? groupLots(lots) : new Map()), [pharmacyOn, lots]);
+  const medicines = useMemo(() => new Map(pharmacyOn ? products.filter(isMedicine).map((p) => [String(p.id), expiryState(p, lotsOf.get(String(p.id)))]) : []), [pharmacyOn, products, lotsOf]);
   const customers = list('customer');
   const accounts = list('account');
   // What each customer owes, custom bills included. For showing only: the saved balance is never taken from here.
@@ -57,10 +67,30 @@ export default function POSPage() {
   // List or cards: the switch here and Settings → Sales screen are the same setting.
   const view = usePosView();
   const [cart, setCart] = useState([]);
+  const cartRef = useRef(cart);
+  useLayoutEffect(() => { cartRef.current = cart; }, [cart]);
+  const [picking, setPicking] = useState(null); // the bill line whose batch is being changed
   const [lastTouched, setLastTouched] = useState(null);
   const [discount, setDiscount] = useState('');
   const [discountType, setDiscountType] = useState('fixed');
   const [customerId, setCustomerId] = useState('');
+  // The chosen customer's own prices (Customer pricing), used instead of the normal ones
+  const priceRows = list('customer_product_price');
+  const ownPrices = useMemo(() => new Map(priceRows.filter((x) => customerId && String(x.customer_id) === String(customerId) && Number(x.price) > 0).map((x) => [String(x.product_id), Number(x.price)])), [priceRows, customerId]);
+  const ownLast = useRef(ownPrices);
+  useEffect(() => {
+    if (ownLast.current === ownPrices) return;
+    ownLast.current = ownPrices;
+    setCart((prev) => {
+      const next = prev.map((l) => {
+        const price = l.isCustom ? undefined : ownPrices.get(String(l.productId));
+        if (price != null) return withOwnPrice(l, price);
+        return l.ownPrice ? { ...l, unitPrice: l.normalPrice, ownPrice: false } : l; // back to the normal price for anyone else
+      });
+      return next.some((l, i) => l !== prev[i]) ? next : prev;
+    });
+  }, [ownPrices]);
+  const priced = useCallback((line) => { const own = ownPrices.get(String(line.productId)); return own == null ? line : withOwnPrice(line, own); }, [ownPrices]);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -80,7 +110,8 @@ export default function POSPage() {
     let rows = category === 'all' ? products : products.filter((p) => (p.category || '') === category);
     if (q) {
       rows = rows.filter((p) => p.name?.toLowerCase().includes(q) || String(p.barcode || '').toLowerCase().includes(q)
-        || String(p.barcode2 || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q));
+        || String(p.barcode2 || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q)
+        || (pharmacyOn && String(p.generic_name || '').toLowerCase().includes(q)));
       // Names that start with the search come first
       rows = [...rows].sort((a, b) => {
         const sa = a.name?.toLowerCase().startsWith(q) ? 0 : 1; const sb = b.name?.toLowerCase().startsWith(q) ? 0 : 1;
@@ -88,20 +119,55 @@ export default function POSPage() {
       });
     }
     return rows;
-  }, [products, category]);
+  }, [products, category, pharmacyOn]);
   // The list may lag a keystroke behind in a big shop; typing and scanning never wait for it.
   const listSearch = useDeferredValue(search);
   const filtered = useMemo(() => find(listSearch), [find, listSearch]);
   useEffect(() => setShown(PAGE), [listSearch, category]);
 
-  const inCart = useMemo(() => new Map(cart.map((l) => [l.key, l])), [cart]);
+  const inCart = useMemo(() => byProduct(cart), [cart]);
+
+  /** One of a medicine from a given batch. Expired ones never get onto the bill. */
+  const addLot = useCallback((p, lot) => {
+    if (isExpired(lot)) { showToast(`${p.name}: batch ${lot.batch_no || ''} expired on ${expiryDay(lot.expiry_date)}. Don’t sell it.`, 'error'); return; }
+    const line = priced(makeLotLine(p, lot, wholesaleOn)); const had = cartRef.current.some((l) => l.key === line.key);
+    setCart((prev) => (prev.some((l) => l.key === line.key) ? prev.map((l) => (l.key === line.key ? addOne(l) : l)) : [...prev, line]));
+    setLastTouched({ key: line.key });
+    const d = daysLeft(lot.expiry_date);
+    if (!had && d != null && d <= SOON) showToast(`${p.name}: batch ${lot.batch_no || ''} expires ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`}. Selling this one first.`, 'warning');
+  }, [wholesaleOn, showToast, priced]);
 
   const addProduct = useCallback((p) => {
+    const mine = pharmacyOn && isMedicine(p) ? inStock(lotsOf.get(String(p.id))) : NO_LOTS;
+    if (mine.length) {
+      // Nearest expiry first; when what is on the bill already uses a batch up, the next one
+      const good = mine.filter((l) => !isExpired(l));
+      if (!good.length) { showToast(`Every batch of ${p.name} has expired. Take it off the shelf, it can’t be sold.`, 'error'); return; }
+      const onBill = (l) => cartRef.current.reduce((s, x) => s + (String(x.batchId) === String(l.id) ? x.qty : 0), 0);
+      addLot(p, good.find((l) => onBill(l) < Number(l.stock)) || good[0]);
+      return;
+    }
+    if (pharmacyOn && isMedicine(p) && Number(p.stock) > 0 && isExpired(p)) showToast(`${p.name} is marked as expired on ${expiryDay(p.expiry_date)}. Check the pack before you sell it.`, 'warning');
     const key = String(p.id);
-    setCart((prev) => (prev.some((l) => l.key === key) ? prev.map((l) => (l.key === key ? addOne(l) : l)) : [...prev, makeLine(p, wholesaleOn)]));
+    setCart((prev) => (prev.some((l) => l.key === key) ? prev.map((l) => (l.key === key ? addOne(l) : l)) : [...prev, priced(makeLine(p, wholesaleOn))]));
     setLastTouched({ key });
     if ((Number(p.stock) || 0) <= 0) showToast(`${p.name} is out of stock. Its stock will go below zero.`, 'warning');
-  }, [wholesaleOn, showToast]);
+  }, [wholesaleOn, showToast, pharmacyOn, lotsOf, addLot, priced]);
+
+  /** Moves a line to another batch, with that batch's price. */
+  const changeBatch = (lot) => {
+    const line = picking; setPicking(null);
+    if (!line || String(lot.id) === String(line.batchId)) return;
+    const p = products.find((x) => String(x.id) === String(line.productId)); if (!p) return;
+    const next = priced(makeLotLine(p, lot, wholesaleOn));
+    setCart((prev) => {
+      const now = prev.find((l) => l.key === line.key); if (!now) return prev;
+      const same = prev.find((l) => l.key === next.key); const qty = now.qty + (same?.qty || 0);
+      const moved = { ...next, qty, ...(next.mode === 'wholesale' && { cartons: Math.floor(qty / next.cartonQty), boxes: qty % next.cartonQty }) };
+      return prev.filter((l) => l !== same).map((l) => (l === now ? moved : l));
+    });
+    setLastTouched({ key: next.key });
+  };
 
   const changeLine = useCallback((key, patch) => setCart((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l))), []);
   const removeLine = useCallback((key) => setCart((prev) => prev.filter((l) => l.key !== key)), []);
@@ -119,6 +185,17 @@ export default function POSPage() {
     const v = search.trim().toLowerCase();
     if (!v) return;
     const byCode = products.find((p) => String(p.barcode || '').toLowerCase() === v || String(p.barcode2 || '').toLowerCase() === v);
+    const pack = !byCode && pharmacyOn ? readPack(search, products, lots) : null;
+    if (pack) {
+      if (!pack.product) { showToast('This medicine isn’t in your products yet', 'error'); return; }
+      if (pack.lot && Number(pack.lot.stock) > 0) addLot(pack.product, pack.lot);
+      else if (pack.pack?.expiry && isExpired({ expiry_date: pack.pack.expiry })) showToast(`${pack.product.name}: this pack expired on ${expiryDay(pack.pack.expiry)}. Don’t sell it.`, 'error');
+      else {
+        if (pack.pack?.batch) showToast(`Batch ${pack.pack.batch} isn’t in your stock, so the next batch to expire is used.`, 'warning');
+        addProduct(pack.product);
+      }
+      setSearch(''); return;
+    }
     const matches = byCode ? [byCode] : find(search);
     if (matches.length === 1) { addProduct(matches[0]); setSearch(''); }
     else showToast(matches.length ? 'Several products match. Tap the one you want.' : 'No product with that barcode or name', 'error');
@@ -136,7 +213,7 @@ export default function POSPage() {
     return discountType === 'percent' ? Math.min(subtotal, (subtotal * Math.min(raw, 100)) / 100) : Math.min(raw, subtotal);
   }, [discount, discountType, subtotal]);
   const total = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
-  const itemCount = cart.length;
+  const itemCount = useMemo(() => inCart.size + cart.filter((l) => l.isCustom).length, [inCart, cart]);
 
   // Every sale starts on Cash, like the desktop, so an udhaar bill never carries over to the next customer.
   const resetSale = () => { setCart([]); setDiscount(''); setDiscountType('fixed'); setCustomerId(''); setPayMethod('cash'); };
@@ -153,8 +230,14 @@ export default function POSPage() {
   }, [cart.length]);
 
   const handleConfirmCheckout = async ({ paymentMethod, customerId: cid, amountPaid, dueDate, accountId }) => {
+    // Goods leave the shelf by the counter app's rules: medicines batch by batch, everything else by its stock
+    const goods = cart.filter((l) => !l.isCustom && products.some((p) => String(p.id) === String(l.productId)));
+    checkDates(goods.map((l) => ({ name: l.name, batch_id: l.batchId })));
+    await readyFor(goods.map((l) => l.productId));
     const nowDate = new Date();
     const now = localStamp(nowDate);
+    const stock = shelf(now);
+    const taken = stock.take(goods.map((l) => ({ product_id: l.productId, qty: l.qty, batch_id: l.batchId, cost: l.unitCost })));
     const saleId = nextId();
     // One numbering for desktop and web: the next bill number after the highest one we know.
     const billNo = nextInvoiceNumber(list('sale'));
@@ -162,21 +245,24 @@ export default function POSPage() {
     const paid = Math.min(Math.max(0, amountPaid), total);
     const due = Math.max(0, Math.round((total - paid) * 100) / 100);
 
-    const items = cart.map((l) => ({
+    // A line that came out of two batches is saved as two, so each batch can be put right later
+    const parts = cart.flatMap((l) => (goods.includes(l) ? taken[goods.indexOf(l)] : [{ qty: l.qty, cost: l.unitCost }]).map((part) => ({ l, part })));
+    const items = parts.map(({ l, part }) => ({
       id: nextId(),
       sale_id: saleId,
       product_id: l.isCustom ? null : l.productId,
       product_name: l.name,
-      quantity: l.qty,
+      quantity: part.qty,
       price: l.unitPrice,
-      purchase_price: l.unitCost,
+      purchase_price: part.cost,
+      ...(part.batch_id != null && { batch_id: part.batch_id, batch_no: part.batch_no }),
       is_custom: l.isCustom ? 1 : 0,
       date_created: now,
       created_at: now,
       // Desktop column names, so a reprint on the counter PC shows the carton breakdown
       carton_qty: l.cartonQty || 0,
-      cartons: l.cartons || 0,
-      boxes: l.boxes || 0,
+      cartons: part.qty === l.qty ? l.cartons || 0 : Math.floor(part.qty / (l.cartonQty || Infinity)),
+      boxes: part.qty === l.qty ? l.boxes || 0 : part.qty % (l.cartonQty || Infinity),
       box_qty: l.pcsPerBox || 0,
       box_name: l.mode === 'wholesale' ? l.boxName : null,
       piece_name: l.mode === 'wholesale' ? l.pieceName : null,
@@ -219,13 +305,7 @@ export default function POSPage() {
         notes: `Payment for ${invoiceNo(billNo, nowDate)}`, payment_method: paymentMethod, date_added: now,
       } });
     }
-    for (const l of cart) {
-      if (l.isCustom) continue;
-      const p = products.find((x) => String(x.id) === String(l.productId));
-      if (!p) continue;
-      const stock = Math.round(((Number(p.stock) || 0) - l.qty) * 1000) / 1000;
-      events.push({ entityType: 'product', operation: 'update', payload: { ...p, stock, updated_at: now } });
-    }
+    events.push(...stock.events());
     if (cid && due > 0.01) {
       const c = customers.find((x) => String(x.id) === String(cid));
       if (c) events.push({ entityType: 'customer', operation: 'update', payload: { ...c, outstanding_balance: (Number(c.outstanding_balance) || 0) + due, updated_at: now } });
@@ -238,17 +318,14 @@ export default function POSPage() {
       saleId,
       invoiceNo: invoiceNo(billNo, nowDate),
       createdAt: nowDate.toISOString(),
-      items: items.map((p, i) => {
-        const l = cart[i];
-        return {
-          product: p.product_id,
-          name: p.product_name,
-          qty: l.mode === 'gram' ? `${(l.qty / 1000).toLocaleString('en-PK')} kg` : p.quantity,
-          price: l.mode === 'gram' ? l.unitPrice * 1000 : p.price,
-          lineTotal: p.price * p.quantity,
-          cartonQty: p.carton_qty || 0, pieceName: p.box_name || 'box', ws_cartons: p.cartons || 0, ws_boxes: p.boxes || 0,
-        };
-      }),
+      items: cart.map((l) => ({
+        product: l.isCustom ? null : l.productId,
+        name: l.name,
+        qty: l.mode === 'gram' ? `${(l.qty / 1000).toLocaleString('en-PK')} kg` : l.qty,
+        price: l.mode === 'gram' ? l.unitPrice * 1000 : l.unitPrice,
+        lineTotal: l.unitPrice * l.qty,
+        cartonQty: l.cartonQty || 0, pieceName: (l.mode === 'wholesale' && l.boxName) || 'box', ws_cartons: l.cartons || 0, ws_boxes: l.boxes || 0,
+      })),
       subtotal: sale.subtotal, discount: sale.discount, tax: 0, total,
       paymentMethod, amountPaid: paid, dueAmount: due,
       customerName: c?.name, customerPhone: c?.phone,
@@ -270,10 +347,10 @@ export default function POSPage() {
 
   const orderPanel = (
     <OrderPanel
-      cart={cart} lastTouched={lastTouched} onChangeLine={changeLine} onRemoveLine={removeLine} onClear={resetSale}
+      cart={cart} lastTouched={lastTouched} onChangeLine={changeLine} onRemoveLine={removeLine} onBatch={setPicking} onClear={resetSale}
       customers={customers} balances={balances} customerId={customerId} onCustomer={setCustomerId} onNewCustomer={() => setCustomerModalOpen(true)}
       discount={discount} onDiscount={setDiscount} discountType={discountType} onDiscountType={setDiscountType}
-      payMethod={payMethod} onPayMethod={setPayMethod}
+      payMethod={payMethod} onPayMethod={setPayMethod} itemCount={itemCount}
       subtotal={subtotal} discountAmount={discountAmount} total={total} onPay={() => { if (cart.length) setCheckoutOpen(true); }}
     />
   );
@@ -289,7 +366,7 @@ export default function POSPage() {
               scanner ? 'border-emerald-500/60' : 'border-border/70')}>
               {scanner ? <ScanLine size={18} className="shrink-0 text-emerald-600 dark:text-emerald-400" /> : <Search size={18} className="shrink-0 text-muted-foreground" />}
               <input ref={searchRef} autoFocus={hasKeyboard} value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={onSearchKey}
-                placeholder={scanner ? 'Ready to scan' : 'Search name, category or barcode'} aria-label="Search products"
+                placeholder={scanner ? 'Ready to scan' : pharmacyOn ? 'Search name, generic name or barcode' : 'Search name, category or barcode'} aria-label="Search products"
                 className="h-full min-w-0 flex-1 bg-transparent px-3 text-[15px] outline-none placeholder:text-ellipsis placeholder:text-muted-foreground" />
               {search && <button type="button" onClick={() => { setSearch(''); searchRef.current?.focus(); }} aria-label="Clear search" className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"><X size={15} /></button>}
               <button type="button" role="switch" aria-label="Scanner" aria-checked={scanner} onClick={toggleScanner}
@@ -335,7 +412,7 @@ export default function POSPage() {
                   </div>
                 </div>
               )}
-              <ProductList products={filtered.slice(0, shown)} view={view} inCart={inCart} wholesaleOn={wholesaleOn} threshold={lowAt} onAdd={addProduct} hasAny={products.length > 0} search={listSearch.trim()} />
+              <ProductList products={filtered.slice(0, shown)} view={view} inCart={inCart} wholesaleOn={wholesaleOn} threshold={lowAt} onAdd={addProduct} hasAny={products.length > 0} search={listSearch.trim()} medicines={medicines} />
               {filtered.length > shown && (
                 <div className="flex items-center justify-center gap-3 pb-4 pt-2 text-[13px] text-muted-foreground">
                   Showing {shown} of {filtered.length.toLocaleString('en-PK')}
@@ -369,6 +446,7 @@ export default function POSPage() {
         </div>
       )}
 
+      <BatchPicker product={picking && products.find((p) => String(p.id) === String(picking.productId))} lots={picking ? lotsOf.get(String(picking.productId)) : NO_LOTS} current={picking?.batchId} onPick={changeBatch} onClose={() => setPicking(null)} />
       <CustomItemModal open={customOpen} onClose={() => setCustomOpen(false)} onAdd={addCustom} />
       <CustomerFormModal open={customerModalOpen} onClose={() => setCustomerModalOpen(false)} onSubmit={handleAddCustomer} />
       <CheckoutModal
@@ -381,6 +459,7 @@ export default function POSPage() {
         balances={balances}
         accounts={accounts}
         initialCustomerId={customerId}
+        onCustomer={setCustomerId}
         initialMethod={payMethod}
         onAddCustomer={() => setCustomerModalOpen(true)}
       />

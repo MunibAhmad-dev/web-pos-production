@@ -85,9 +85,9 @@ export function DatePickerInput({
           )}
         </button>
       </PopoverTrigger>
-      <PopoverContent align={align} className="pointer-events-auto z-[100000] w-auto overflow-hidden rounded-[1rem] p-0 shadow-xl" style={{ pointerEvents: 'auto' }}>
+      <PopoverContent align={align} className="pointer-events-auto z-[100000] w-max max-w-[calc(100vw-1rem)] overflow-hidden rounded-[1rem] p-0 shadow-xl" style={{ pointerEvents: 'auto' }}>
         {presets && presets.length > 0 && (
-          <div className="flex flex-wrap gap-1 border-b border-border/60 p-2">
+          <div className="flex w-0 min-w-full flex-wrap gap-1 border-b border-border/60 p-2">
             {presets.map(p => (
               <button
                 key={p.label}

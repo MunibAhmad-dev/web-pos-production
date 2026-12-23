@@ -36,23 +36,27 @@ function Money({ v, className }) {
 function useRegisterMath() {
   const { list } = useDataStore();
   const sales = list('sale'); const payments = list('customer_payment'); const returns = list('sale_return');
-  const expenses = list('expense'); const accounts = list('account'); const advances = list('employee_advance');
+  const expenses = list('expense'); const accounts = list('account'); const advances = list('employee_advance'); const book = list('account_txn');
   return useMemo(() => {
     const saleById = new Map(sales.map((s) => [String(s.id), s]));
     const acctType = new Map(accounts.map((a) => [String(a.id), String(a.type || 'cash')]));
+    const isCash = (accountId) => (acctType.get(String(accountId)) || 'cash') === 'cash';
+    // Paid in cash: into the cash account or, when no account was noted, by any way of paying other than card, online or bank.
+    const cashPayments = payments.filter((p) => (p.account_id != null ? isCash(p.account_id)
+      : p.sale_id == null || ['cash', 'credit', 'udhaar', 'udhar', 'loan', ''].includes(String(saleById.get(String(p.sale_id))?.payment_method || 'cash').toLowerCase())));
     const paysBySale = new Map();
-    for (const p of payments) { if (p.sale_id == null) continue; const k = String(p.sale_id); if (!paysBySale.has(k)) paysBySale.set(k, []); paysBySale.get(k).push(p); }
+    for (const p of cashPayments) { if (p.sale_id == null) continue; const k = String(p.sale_id); if (!paysBySale.has(k)) paysBySale.set(k, []); paysBySale.get(k).push(p); }
     const summary = (reg) => {
       const a = ts(reg.opened_at || reg.opening_time); const b = reg.closed_at && !isOpen(reg) ? ts(reg.closed_at) : Date.now();
       const inWin = (s) => { const t = ts(s); return t >= a && t <= b; };
-      let salesCount = 0, salesTotal = 0, cashSales = 0, cardSales = 0, creditSales = 0, otherSales = 0;
+      let salesCount = 0, salesTotal = 0, cashSales = 0, onBills = 0, cardSales = 0, creditSales = 0, otherSales = 0;
       for (const s of sales) {
         if (isCancelled(s) || !inWin(s.date_created)) continue;
         const total = n0(s.total); salesCount += 1; salesTotal += total;
         const method = String(s.payment_method || 'cash').toLowerCase();
         if (method === 'cash') {
           if (s.customer_id == null) cashSales += total;
-          else cashSales += Math.min(total, (paysBySale.get(String(s.id)) || []).filter((p) => inWin(p.date_added)).reduce((t, p) => t + n0(p.amount), 0));
+          else { const got = Math.min(total, (paysBySale.get(String(s.id)) || []).filter((p) => inWin(p.date_added)).reduce((t, p) => t + n0(p.amount), 0)); cashSales += got; onBills += got; }
         } else otherSales += total;
         if (method !== 'cash' && !/credit|udhaa?r|loan/.test(method)) cardSales += total; // card, online, bank, cheque
         else if (method !== 'cash') creditSales += total;
@@ -76,22 +80,35 @@ function useRegisterMath() {
         if (x.account_id != null && acctType.get(String(x.account_id)) !== 'cash') continue;
         if (x.type === 'advance') advancesOut += n0(x.amount); else if (x.type === 'repayment') repaymentsIn += n0(x.amount);
       }
-      const expectedCash = n0(reg.opening_balance) + cashSales - returnsTotal - expensesTotal - advancesOut + repaymentsIn;
-      return { salesCount, salesTotal, cashSales, cardSales, creditSales, otherSales, returnsTotal, expensesTotal, advancesOut, repaymentsIn, expectedCash };
+      // Old udhar received in cash and cash paid to vendors go through the same drawer. Custom bills and vendors are read
+      // from the cash book, which notes the account each payment went through.
+      let udharReceived = cashPayments.filter((p) => inWin(p.date_added)).reduce((t, p) => t + n0(p.amount), 0) - onBills; let vendorsPaid = 0, vendorsBack = 0;
+      for (const t of book) {
+        if (!isCash(t.account_id) || !inWin(t.date_created)) continue;
+        const category = String(t.category || '').toLowerCase();
+        if (t.type === 'in' && category === 'sale' && String(t.note || '').startsWith('Custom Bill Payment Received')) udharReceived += n0(t.amount);
+        else if (t.type === 'out' && (category === 'purchase' || category === 'inventory purchase')) vendorsPaid += n0(t.amount);
+        else if (t.type === 'in' && category === 'purchase_return') vendorsBack += n0(t.amount);
+      }
+      const expectedCash = n0(reg.opening_balance) + cashSales + udharReceived - returnsTotal - expensesTotal - advancesOut + repaymentsIn - vendorsPaid + vendorsBack;
+      return { salesCount, salesTotal, cashSales, cardSales, creditSales, otherSales, returnsTotal, expensesTotal, advancesOut, repaymentsIn, udharReceived, vendorsPaid, vendorsBack, expectedCash };
     };
     return { summary };
-  }, [sales, payments, returns, expenses, accounts, advances]);
+  }, [sales, payments, returns, expenses, accounts, advances, book]);
 }
 
 /** What came into and went out of the drawer, line by line. */
 const drawerRows = (reg, s) => [
   { label: 'Opening cash', value: n0(reg.opening_balance), sign: 0, icon: Wallet },
   { label: 'Cash sales', value: s.cashSales, sign: 1, icon: ArrowDownLeft },
+  { label: 'Old udhar received', value: s.udharReceived, sign: 1, icon: ArrowDownLeft },
   { label: 'Refunds paid out', value: s.returnsTotal, sign: -1, icon: ArrowUpRight },
+  { label: 'Paid to vendors', value: s.vendorsPaid, sign: -1, icon: ArrowUpRight },
+  { label: 'Money back from vendors', value: s.vendorsBack, sign: 1, icon: ArrowDownLeft },
   { label: 'Cash expenses', value: s.expensesTotal, sign: -1, icon: ArrowUpRight },
   { label: 'Advances to staff', value: s.advancesOut, sign: -1, icon: ArrowUpRight },
   { label: 'Advances repaid', value: s.repaymentsIn, sign: 1, icon: ArrowDownLeft },
-].filter((x) => x.sign === 0 || x.value !== 0);
+].filter((x) => x.sign === 0 || Math.abs(x.value) >= 0.5);
 
 function DrawerRows({ rows }) {
   return (

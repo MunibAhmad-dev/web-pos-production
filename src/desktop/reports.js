@@ -1,11 +1,11 @@
 // Reports and Balance Sheet: the same sums as the desktop's handlers (get-report, get-profit-loss-report,
 // get-balance-sheet, get-stock-valuation, get-sales-tax-export in src/main/main.ts).
-import { isActiveSale, isCancelled } from '@/lib/ledger';
+import { isActiveSale, isCancelled, saleStatus } from '@/lib/ledger';
 import { buildSaleLookups, computeWindow } from '@/lib/salesMath';
 import { amountText, stockCost } from '@/components/products/info';
 import { getLowStockThreshold } from '@/utils/constants';
 import { formatInvoiceId } from '@/utils/receipt';
-import { all, at, billTotal, by, db, isOpen, newest, num, one, r2, returned, sum } from './records';
+import { all, at, billTotal, by, db, isOpen, newest, num, one, r2, r6, returned, sum } from './records';
 import { salesOwed } from './reportBalances';
 
 const lower = (v) => String(v ?? '').trim().toLowerCase();
@@ -113,16 +113,55 @@ function getStockValuation({ search, category, status = 'all' } = {}) {
   } };
 }
 
-/** One line per item sold, for the FBR Annex-C workbook. */
+/**
+ * One line per item sold, for the FBR Annex-C workbook, at what the customer really paid (desktop taxLines). A bill's
+ * discount is spread over its lines and goods returned in the period come off. Goods returned in the period from an
+ * earlier bill are listed on their own, because that bill was already reported.
+ */
 function getSalesTaxExport(range) {
-  const { from, to } = span(range);
-  const sales = all('sale').filter((s) => isActiveSale(s) && at(s.date_created) >= from && at(s.date_created) <= to).sort((a, b) => newest(b, a));
+  const { from, to } = span(range); const inside = (d) => at(d) >= from && at(d) <= to;
+  const returnDay = new Map(all('sale_return').map((r) => [String(r.id), r.date_created]));
+  const back = new Map(); const known = new Set(); // what came back in this period, by bill line
+  for (const i of all('sale_return_item')) {
+    if (i.sale_item_id == null || !returnDay.has(String(i.return_id))) continue;
+    known.add(String(i.sale_item_id)); const date = returnDay.get(String(i.return_id)); if (!inside(date)) continue;
+    const k = String(i.sale_item_id); const had = back.get(k); back.set(k, { qty: num(had?.qty) + num(i.quantity), date: had && at(had.date) > at(date) ? had.date : date });
+  }
+  const priced = (x) => {
+    const items = by('sale_item', 'sale_id', x.id); const total = num(x.total); const goods = num(x.subtotal) || total;
+    const plain = (i) => num(i.price) * num(i.quantity);
+    // Goods the counter PC prices by weight keep the line's whole price in `price`. Use that reading only when it is the one that adds up.
+    const weighed = (i) => (num(one('product', i.product_id)?.auto_price_by_weight) ? num(i.price) : plain(i));
+    const off = (f) => Math.abs(sum(items, f) - goods); const gross = off(weighed) < off(plain) ? weighed : plain;
+    const itemsTotal = sum(items, gross); const charged = Math.max(0, total - num(x.tax)); const share = itemsTotal > 0 ? charged / itemsTotal : 0;
+    const who = one('customer', x.customer_id)?.name?.trim() || 'Walk-in Customer';
+    return { discount: itemsTotal - charged, lines: items.map((i) => {
+      const p = one('product', i.product_id); const qty = num(i.quantity); const r = back.get(String(i.id));
+      return { sale_id: x.id, invoice: formatInvoiceId(x.id, x.date_created), date: x.date_created, customer_name: who, product_name: i.product_name, unit: p?.unit || p?.unit_type || '', qty, full: gross(i) * share, gone: Math.min(qty, num(r?.qty)), returned_on: r?.date, known: known.has(String(i.id)) };
+    }) };
+  };
+  const counted = (s) => isActiveSale(s) || saleStatus(s) === 'returned';
+  const sales = all('sale').filter((s) => counted(s) && at(s.date_created) <= to).sort((a, b) => newest(b, a));
+  const rows = []; const earlier = []; let discounts = 0; let returns = 0;
+  for (const x of sales) {
+    if (!inside(x.date_created)) {
+      if (!by('sale_return', 'sale_id', x.id).some((r) => inside(r.date_created))) continue;
+      for (const { full, gone, qty, known: _k, ...l } of priced(x).lines) if (gone > 0) earlier.push({ ...l, quantity: gone, amount: full * (gone / qty) });
+      continue;
+    }
+    const bill = priced(x);
+    // Very old returned bills have no record of which goods came back: the whole bill did.
+    if (saleStatus(x) === 'returned' && !bill.lines.some((l) => l.known)) continue;
+    discounts += bill.discount;
+    for (const { full, gone, qty, known: _k, ...l } of bill.lines) {
+      const left = r6(qty - gone); const amount = qty > 0 ? full * (left / qty) : full; returns += full - amount;
+      if (qty > 0 && left <= 0) continue;
+      rows.push({ ...l, quantity: left, price: left > 0 ? amount / left : 0, amount });
+    }
+  }
   const s = all('settings')[0] || {};
   return { data: {
-    rows: sales.flatMap((x) => by('sale_item', 'sale_id', x.id).map((i) => {
-      const p = one('product', i.product_id);
-      return { sale_id: x.id, invoice: formatInvoiceId(x.id, x.date_created), date: x.date_created, customer_name: one('customer', x.customer_id)?.name?.trim() || 'Walk-in Customer', product_name: i.product_name, unit: p?.unit || p?.unit_type || '', quantity: num(i.quantity), price: num(i.price) };
-    })),
+    rows, earlier, discounts: r2(discounts), returns: r2(returns),
     seller: { store_name: s.store_name || s.business_name || window.__storeName || '', store_address: s.store_address || '', tax_strn: s.tax_strn || '', tax_ntn: s.tax_ntn || '' },
   } };
 }

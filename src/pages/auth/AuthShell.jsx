@@ -59,10 +59,11 @@ const TONES = {
  * @param paper   how much of the bill has printed, 0..1
  * @param refused truthy when a try was turned down: the scene shakes its head
  * @param caption one line under the logo, on wide screens
+ * @param wide    more room for a longer form
  */
-export function AuthShell({ tone = 'blue', view, shop, paper, refused, caption, children }) {
+export function AuthShell({ tone = 'blue', view, shop, paper, refused, caption, wide, children }) {
   return (
-    <div className="au" style={TONES[tone]}>
+    <div className={wide ? 'au wide' : 'au'} style={TONES[tone]}>
       <aside className="au-panel">
         <Link to="/" className="au-brand" aria-label="OsaTech home page"><Wordmark /></Link>
         {caption && <p className="au-caption">{caption}</p>}
@@ -95,6 +96,11 @@ export function PasswordToggle({ shown, onToggle }) {
       {shown ? <EyeOff size={20} /> : <Eye size={20} />}
     </button>
   );
+}
+
+/** Says when Caps Lock is on, the usual reason a right password is refused. */
+export function CapsNote({ on }) {
+  return on ? <p className="au-note" role="status">Caps Lock is on.</p> : null;
 }
 
 export function ErrorBox({ children }) {
