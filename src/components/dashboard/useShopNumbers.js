@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react';
-import { isActiveSale, vendorBalances, khataBalances, customerKhataNet } from '@/lib/ledger';
+import { isActiveSale, vendorBalances, khataBalances } from '@/lib/ledger';
+import { customerBalances } from '@/lib/customerBalances';
 import { computeWindow, buildSaleLookups, parseDate, dayKey, salesInWindow } from '@/lib/salesMath';
 import { stockLevel, countStockLevels } from '@/lib/stockLevels';
 import { useLowStockThreshold } from '@/hooks/useLowStockThreshold';
@@ -229,14 +230,13 @@ export function useShopNumbers(period, custom) {
     return { cost, retail, attention, total: products.length, ok: Math.max(0, products.length - levels.low - levels.out), ...levels };
   }, [products, threshold]);
 
+  // The same sum as the Customers and Loans pages, worked out from the bills: a saved balance can be out of date.
   const receivables = useMemo(() => {
-    const kb = customerKhataNet({ khatas, khataPayments, sales, payments: customerPayments, returns: saleReturns, full: historyLoaded });
-    const rows = customers
-      .map((c) => ({ ...c, balance: (Number(c.outstanding_balance) || 0) + (kb.get(String(c.id)) || 0) }))
+    const rows = customerBalances({ customers, sales, payments: customerPayments, returns: saleReturns, khatas, khataPayments, accountTxns, historyLoaded })
       .filter((c) => c.balance > 0.5)
       .sort((a, b) => b.balance - a.balance);
     return { total: rows.reduce((s, c) => s + c.balance, 0), rows };
-  }, [customers, khatas, khataPayments, sales, customerPayments, saleReturns, historyLoaded]);
+  }, [customers, khatas, khataPayments, sales, customerPayments, saleReturns, accountTxns, historyLoaded]);
 
   const payables = useMemo(() => {
     // Same as the desktop: purchase debt + open vendor custom bills (khata).

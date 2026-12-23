@@ -14,19 +14,13 @@ import ProductsPage from './pages/products/ProductsPage';
 import WholesalePricelist from './pages/products/WholesalePricelist';
 import GodownPage from './pages/inventory/GodownPage';
 import POSPage from './pages/sales/POSPage';
-import CustomersPage from './pages/customers/CustomersPage';
-import CustomerDetailPage from './pages/customers/CustomerDetailPage';
 import RouteBookPage from './pages/customers/RouteBookPage';
 import PaymentRemindersPage from './pages/customers/PaymentRemindersPage';
-import EmployeesPage from './pages/employees/EmployeesPage';
 import WarrantyPage from './pages/warranty/WarrantyPage';
-import AccountsPage from './pages/accounts/AccountsPage';
-import ExpensesPage from './pages/finance/ExpensesPage';
+import Accounts from './desktop/pages/Accounts';
+import Expenses from './desktop/pages/Expenses';
 import CashRegisterPage from './pages/finance/CashRegisterPage';
 import TransactionsHub from './pages/finance/TransactionsHub';
-import LoansPage from './pages/finance/LoansPage';
-import ReportsPage from './pages/reports/ReportsPage';
-import BalanceSheetPage from './pages/reports/BalanceSheetPage';
 import FbrInvoicingPage from './pages/reports/FbrInvoicingPage';
 import SettingsPage from './pages/settings/SettingsPage';
 import InvoicesPage from './pages/invoices/InvoicesPage';
@@ -54,9 +48,14 @@ import ManufacturingLicense from './pages/manufacturing/ManufacturingLicense';
 // The desktop app's own screens, running on this app's records
 import DesktopPage from './desktop/DesktopPage';
 import Vendors from './desktop/pages/Vendors';
+import Customers from './desktop/pages/Customers';
 import VendorReports from './desktop/pages/VendorReports';
+import Reports from './desktop/pages/Reports';
+import BalanceSheet from './desktop/pages/BalanceSheet';
 import Purchases from './desktop/pages/Purchases';
 import Returns from './desktop/pages/Returns';
+import Loans from './desktop/pages/Loans';
+import Employees from './desktop/pages/Employees';
 import NotFound from './pages/NotFound';
 
 /**
@@ -117,13 +116,13 @@ export default function AppRoutes() {
         <Route path="/purchases" element={<DesktopPage><Purchases /></DesktopPage>} />
         <Route path="/returns" element={<DesktopPage><Returns /></DesktopPage>} />
         <Route path="/warranty" element={<WarrantyPage />} />
-        <Route path="/customers" element={<CustomersPage />} />
-        <Route path="/customers/:id" element={<CustomerDetailPage />} />
+        <Route path="/customers" element={<DesktopPage fill><Customers /></DesktopPage>} />
+        <Route path="/customers/:id" element={<DesktopPage fill><Customers /></DesktopPage>} />
         <Route path="/route-book" element={<RouteBookPage />} />
         <Route path="/payment-reminders" element={<PaymentRemindersPage />} />
-        <Route path="/employees" element={<EmployeesPage />} />
-        <Route path="/accounts" element={<AccountsPage />} />
-        <Route path="/expenses" element={<ExpensesPage />} />
+        <Route path="/employees" element={<DesktopPage><Employees /></DesktopPage>} />
+        <Route path="/accounts" element={<DesktopPage><Accounts /></DesktopPage>} />
+        <Route path="/expenses" element={<DesktopPage><Expenses /></DesktopPage>} />
         <Route path="/cash-register" element={<CashRegisterPage />} />
         {/* Like the desktop: Daily Close and Register History live inside Cash register,
             the Payment Ledger is "Payments in & out" inside Transactions. */}
@@ -131,9 +130,9 @@ export default function AppRoutes() {
         <Route path="/payment-ledger" element={<Navigate to="/transactions?tab=payments" replace />} />
         <Route path="/payments" element={<Navigate to="/transactions?tab=payments" replace />} />
         <Route path="/transactions" element={<TransactionsHub />} />
-        <Route path="/loans" element={<LoansPage />} />
-        <Route path="/reports" element={<ReportsPage />} />
-        <Route path="/balance-sheet" element={<BalanceSheetPage />} />
+        <Route path="/loans" element={<DesktopPage><Loans /></DesktopPage>} />
+        <Route path="/reports" element={<DesktopPage><Reports /></DesktopPage>} />
+        <Route path="/balance-sheet" element={<DesktopPage><BalanceSheet /></DesktopPage>} />
         <Route path="/fbr" element={<FbrInvoicingPage />} />
         <Route path="/invoices" element={<InvoicesPage />} />
         <Route path="/register-history" element={<Navigate to="/cash-register?tab=history" replace />} />

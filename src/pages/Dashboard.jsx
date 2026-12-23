@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  BarChart3, Banknote, Boxes, CheckCircle2, HandCoins, Landmark, Package, Receipt, RefreshCw, ShoppingBag,
-  Store, TrendingDown, TrendingUp, Truck, Users, Wallet, Zap,
+  BarChart3, Boxes, CheckCircle2, HandCoins, Landmark, Package, Receipt, RefreshCw, ShoppingBag,
+  ShoppingCart, Store, Truck, Users, Wallet, Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { parseDate } from '@/lib/salesMath';
@@ -13,15 +13,15 @@ import { formatInvoiceId } from '../utils/receipt';
 import { DatePicker } from '@/components/form/date-picker';
 import { useShopNumbers, change } from '@/components/dashboard/useShopNumbers';
 import SalesPanel from '@/components/dashboard/SalesPanel';
-import ProfitPanel from '@/components/dashboard/ProfitPanel';
+import { DailyProfit, ProfitStatement } from '@/components/dashboard/ProfitPanel';
 import BusyHours from '@/components/dashboard/BusyHours';
 import ItemsPanel from '@/components/dashboard/ItemsPanel';
-import { Bar, Empty, OwedRow, Panel, PanelHead, Rs, Tile, TileGroup, num, plural, qtyText, rise, stockLeft } from '@/components/dashboard/parts';
+import { Bar, Empty, OwedRow, Panel, PanelHead, Rs, Stat, Strip, num, plural, qtyText, rise, stockLeft } from '@/components/dashboard/parts';
 
 const PERIODS = [['today', 'Today'], ['week', '7 days'], ['month', 'Month'], ['year', 'Year'], ['custom', 'Custom']];
 
 const QUICK = [
-  { title: 'New sale', to: '/sales', icon: ShoppingBag },
+  { title: 'New sale', to: '/sales', icon: ShoppingCart },
   { title: 'Purchase', to: '/purchases', icon: Truck },
   { title: 'Products', to: '/products', icon: Package },
   { title: 'Customers', to: '/customers', icon: Users },
@@ -95,12 +95,10 @@ export default function Dashboard() {
   const { range, cur, prev, today, yesterday, flow, stock, receivables, payables, funds, methods, items, recentSales } = n;
 
   const pct = (a, b) => (n.canCompare ? change(a, b) : null);
-  const margin = cur.revenue > 0 ? (cur.gross / cur.revenue) * 100 : 0;
   const best = useMemo(() => [...items].sort((a, b) => b.qty - a.qty).slice(0, 6), [items]);
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const firstName = (user?.owner_name || '').trim().split(/\s+/)[0];
-  const compared = n.canCompare && prev.count > 0 ? `${range.title}, compared with ${range.versus}` : range.title;
   const v = { versus: range.versus };
 
   return (
@@ -113,42 +111,47 @@ export default function Dashboard() {
             {today.count === 0 ? 'No sales yet today.' : <>You have sold <Rs value={today.revenue} className="font-semibold text-foreground" /> today, in {plural(today.count, 'bill')}.</>}
           </p>
         </div>
-        <PeriodControl period={period} setPeriod={setPeriod} custom={custom} setCustom={setCustom} />
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+          <PeriodControl period={period} setPeriod={setPeriod} custom={custom} setCustom={setCustom} />
+          <Link to="/sales" className="hidden h-10 shrink-0 items-center gap-2 rounded-full bg-primary px-5 text-[13.5px] font-semibold text-primary-foreground outline-none transition hover:brightness-110 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background lg:inline-flex">
+            <ShoppingCart size={16} strokeWidth={2.1} aria-hidden="true" /> New sale
+          </Link>
+        </div>
       </header>
 
-      <nav aria-label="Shortcuts" className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0">
+      {/* On a computer the sidebar is always there; phones and tablets get these instead. */}
+      <nav aria-label="Shortcuts" className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0 lg:hidden">
         {QUICK.map((q, i) => (
           <Link key={q.to} to={q.to}
             className={cn('inline-flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-[13px] font-medium transition active:scale-[0.98]',
-              i === 0 ? 'bg-foreground text-background hover:opacity-90' : 'border border-border/70 bg-card text-foreground/80 hover:border-foreground/25 hover:text-foreground')}>
+              i === 0 ? 'bg-primary font-semibold text-primary-foreground hover:brightness-110' : 'border border-border/70 bg-card text-foreground/80 hover:border-foreground/25 hover:text-foreground')}>
             <q.icon size={15} strokeWidth={1.9} aria-hidden="true" /> {q.title}
           </Link>
         ))}
       </nav>
 
-      <TileGroup title="Sales and profit" sub={n.ready ? compared : `${range.title}. Loading older bills…`}>
-        <Tile i={0} label="Revenue" hint="Total sales, after returns" value={cur.revenue} icon={Banknote} tint="sky" to="/transactions" pct={pct(cur.revenue, prev.revenue)} {...v} />
-        <Tile i={1} label="Gross profit" hint={`After cost of goods, ${margin.toFixed(1)}% margin`} value={cur.gross} icon={TrendingUp} tint="emerald" tone={cur.gross < 0 ? 'bad' : undefined} to="/reports" pct={pct(cur.gross, prev.gross)} {...v} />
-        <Tile i={2} label="Expenses" hint="Rent, bills, salaries and other costs" value={cur.expenses} icon={HandCoins} tint="rose" to="/expenses" pct={pct(cur.expenses, prev.expenses)} better="down" {...v} />
-        <Tile i={3} label="Net profit" hint="Gross profit minus expenses" value={cur.net} icon={cur.net < 0 ? TrendingDown : Wallet} tint={cur.net < 0 ? 'rose' : 'emerald'} tone={cur.net < 0 ? 'bad' : 'good'} to="/balance-sheet" pct={pct(cur.net, prev.net)} {...v} />
-      </TileGroup>
-
-      <TileGroup title="Activity" sub={range.title}>
-        <Tile i={4} label="Today’s sales" hint={yesterday.count ? 'Compared with yesterday by this time' : 'Sold so far today'} value={today.revenue} icon={Zap} tint="amber" to="/sales" pct={change(today.revenue, yesterday.revenue)} versus="yesterday by this time" />
-        <Tile i={5} label="Bills" hint={cur.count ? `Average bill Rs ${num(cur.revenue / cur.count)}` : 'Number of sales'} value={cur.count} count icon={Receipt} tint="violet" to="/invoices" pct={pct(cur.count, prev.count)} {...v} />
-        <Tile i={6} label="Cash collected" hint={flow.cur.collected > cur.revenue && cur.revenue > 0 ? 'Includes old dues recovered' : 'Payments actually received'} value={flow.cur.collected} icon={HandCoins} tint="teal" to="/transactions?tab=payments" pct={pct(flow.cur.collected, flow.prev.collected)} {...v} />
-        <Tile i={7} label="Purchases" hint={flow.cur.bills ? `Stock bought, ${plural(flow.cur.bills, 'bill')}` : 'Stock bought from vendors'} value={flow.cur.bought} icon={Truck} tint="orange" to="/purchases" pct={pct(flow.cur.bought, flow.prev.bought)} better={null} {...v} />
-      </TileGroup>
-
-      <TileGroup title="Stock and balances" sub="Right now">
-        <Tile i={8} label="Stock at cost" hint={`${plural(stock.total, 'product')}, at what you paid`} value={stock.cost} icon={Boxes} tint="cyan" to="/products" />
-        <Tile i={9} label="Stock at retail" hint={`Rs ${num(Math.max(0, stock.retail - stock.cost))} profit if all sold`} value={stock.retail} icon={Package} tint="emerald" to="/products" />
-        <Tile i={10} label="Customers owe you" hint={receivables.rows.length ? `${plural(receivables.rows.length, 'customer')} with dues` : 'Nobody owes you anything'} value={receivables.total} icon={Users} tint="rose" tone={receivables.total > 0 ? 'bad' : undefined} to="/loans" />
-        <Tile i={11} label="You owe vendors" hint={payables.rows.length ? `${plural(payables.rows.length, 'vendor')} waiting for payment` : 'You are all paid up'} value={payables.total} icon={Store} tint="amber" tone={payables.total > 0 ? 'warn' : undefined} to="/vendors" />
-      </TileGroup>
-
+      {!n.ready && <p role="status" className="-mb-3 px-1 text-[12.5px] text-muted-foreground">Loading older bills…</p>}
       <div className="grid gap-4 xl:grid-cols-3">
         <SalesPanel n={n} />
+        <ProfitStatement n={n} />
+      </div>
+
+      <Strip i={3} title="Activity" sub={range.title}>
+        <Stat label="Today’s sales" hint={yesterday.count ? 'Compared with yesterday by this time' : 'Sold so far today'} value={today.revenue} icon={Zap} hue="amber" to="/invoices" pct={change(today.revenue, yesterday.revenue)} versus="yesterday by this time" />
+        <Stat label="Bills" hint={cur.count ? `Average bill Rs ${num(cur.revenue / cur.count)}` : 'Number of sales'} value={cur.count} count icon={Receipt} hue="violet" to="/invoices" pct={pct(cur.count, prev.count)} {...v} />
+        <Stat label="Cash collected" hint={flow.cur.collected > cur.revenue && cur.revenue > 0 ? 'Includes old dues recovered' : 'Payments actually received'} value={flow.cur.collected} icon={HandCoins} hue="emerald" to="/transactions?tab=payments" pct={pct(flow.cur.collected, flow.prev.collected)} {...v} />
+        <Stat label="Purchases" hint={flow.cur.bills ? `Stock bought, ${plural(flow.cur.bills, 'bill')}` : 'Stock bought from vendors'} value={flow.cur.bought} icon={Truck} hue="sky" to="/purchases" pct={pct(flow.cur.bought, flow.prev.bought)} better={null} {...v} />
+      </Strip>
+
+      <Strip i={5} title="Stock and balances" sub="Right now">
+        <Stat label="Customers owe you" hint={receivables.rows.length ? `${plural(receivables.rows.length, 'customer')} with dues` : 'Nobody owes you anything'} value={receivables.total} icon={Users} hue="rose" tone={receivables.total > 0 ? 'bad' : undefined} to="/loans" />
+        <Stat label="You owe vendors" hint={payables.rows.length ? `${plural(payables.rows.length, 'vendor')} waiting for payment` : 'You are all paid up'} value={payables.total} icon={Store} hue="amber" tone={payables.total > 0 ? 'warn' : undefined} to="/vendors" />
+        <Stat label="Stock at cost" hint={`${plural(stock.total, 'product')}, at what you paid`} value={stock.cost} icon={Boxes} hue="sky" to="/products" />
+        <Stat label="Stock at retail" hint={`Rs ${num(Math.max(0, stock.retail - stock.cost))} profit if all sold`} value={stock.retail} icon={Package} hue="emerald" to="/products" />
+      </Strip>
+
+      <div className="grid gap-4 xl:grid-cols-3">
+        <DailyProfit n={n} />
         <Panel className="flex flex-col p-5 sm:p-6">
           <PanelHead title="How customers paid" sub={range.title} />
           {methods.length === 0 ? <Empty icon={Wallet}>No payments {range.phrase} yet.</Empty> : (
@@ -170,8 +173,6 @@ export default function Dashboard() {
           )}
         </Panel>
       </div>
-
-      <ProfitPanel n={n} />
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <Panel className="flex flex-col p-5 sm:p-6">

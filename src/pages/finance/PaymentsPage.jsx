@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { useDataStore } from '../../store/dataStore';
 import { useToast } from '../../context/ToastContext';
 import { parseDate } from '@/lib/customerAccount';
+import { savePdf as savePaper } from '@/lib/pdf';
 import { formatInvoiceId, printHtml, getReceiptSettings } from '../../utils/receipt';
 
 // Same as the desktop's "Payments in & out" (pages/Payments.tsx, the old Payment Ledger): money that actually
@@ -53,7 +54,7 @@ function Segmented({ value, options, onChange }) {
 }
 
 export default function PaymentsPage() {
-  const { list, refresh, ensureFullHistory } = useDataStore();
+  const { list, refresh, ensureFullHistory, historyLoaded } = useDataStore();
   const { showToast } = useToast();
   const cps = list('customer_payment'); const vps = list('vendor_payment'); const srs = list('sale_return'); const prs = list('purchase_return');
   const customers = list('customer'); const vendors = list('vendor'); const sales = list('sale'); const purchases = list('purchase');
@@ -75,7 +76,7 @@ export default function PaymentsPage() {
 
   useEffect(() => { const t = setTimeout(() => setSearchTerm(searchInput.trim().toLowerCase()), 300); return () => clearTimeout(t); }, [searchInput]);
   useEffect(() => { setShownCount(PAGE_SIZE); }, [searchTerm, appliedPeriod, appliedFrom, appliedTo]);
-  useEffect(() => { if (appliedPeriod === 'custom') ensureFullHistory?.(); }, [appliedPeriod, ensureFullHistory]);
+  useEffect(() => { if (!historyLoaded) ensureFullHistory(); }, [historyLoaded, ensureFullHistory]); // refunds need their (maybe old) bill
 
   // Notes say "Sale #1795…" (the desktop matches on that text); people see the bill number.
   const saleDate = useMemo(() => new Map(sales.map((s) => [String(s.id), s.date_created])), [sales]);
@@ -92,7 +93,7 @@ export default function PaymentsPage() {
     for (const p of vps) out.push({ type: 'Vendor Payment', id: p.id, amount: Number(p.amount) || 0, date_added: p.date_created || p.date_added, party_name: vend.get(String(p.vendor_id)) || '', notes: p.notes || '' });
     for (const r of srs) {
       const s = saleById.get(String(r.sale_id)); if (!s) continue;
-      out.push({ type: 'Sale Refund', id: r.id, amount: Number(r.total_returned) || 0, date_added: r.date_created, party_name: cust.get(String(s.customer_id)) || '', notes: r.notes || '' });
+      out.push({ type: 'Sale Refund', id: r.id, amount: Number(r.total_returned) || 0, date_added: r.date_created, party_name: s.customer_id == null ? 'Walk-in' : cust.get(String(s.customer_id)) || '', notes: r.notes || '' });
     }
     for (const r of prs) {
       const pu = purById.get(String(r.purchase_id)); if (!pu) continue;
@@ -160,12 +161,7 @@ export default function PaymentsPage() {
   const printReceipt = (p) => printHtml(receiptHtml(p));
   const savePdf = async (p) => {
     try {
-      const { default: html2pdf } = await import('html2pdf.js');
-      const box = document.createElement('div'); box.innerHTML = receiptHtml(p).replace(/^[\s\S]*<body[^>]*>|<\/body>[\s\S]*$/g, '');
-      box.style.cssText = 'position:fixed;left:-10000px;top:0;width:600px;background:#fff';
-      document.body.appendChild(box);
-      try { await html2pdf().set({ margin: 8, filename: `${meta(p.type).receipt.replace(/\s+/g, '-')}-${p.id}.pdf`, html2canvas: { scale: 2 }, jsPDF: { unit: 'mm', format: 'a5' } }).from(box.firstElementChild).save(); }
-      finally { box.remove(); }
+      await savePaper(receiptHtml(p), `${meta(p.type).receipt.replace(/\s+/g, '-')}-${p.id}.pdf`);
       showToast('Receipt saved as PDF');
     } catch { showToast('Could not create the PDF', 'error'); }
   };
@@ -279,12 +275,12 @@ export default function PaymentsPage() {
                         {incoming ? '+' : '−'}Rs {money(p.amount)}
                       </p>
                       <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button type="button" onClick={(e) => e.stopPropagation()} aria-label="Receipt actions"
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition hover:bg-muted hover:text-foreground group-hover:opacity-100 data-[state=open]:opacity-100">
+                        <DropdownMenuTrigger render={
+<button type="button" onClick={(e) => e.stopPropagation()} aria-label="Receipt actions"
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-60 transition hover:bg-muted hover:text-foreground group-hover:opacity-100 data-[popup-open]:opacity-100">
                             <MoreHorizontal size={16} />
                           </button>
-                        </DropdownMenuTrigger>
+} />
                         <DropdownMenuContent align="end" className="w-44 rounded-xl" onClick={(e) => e.stopPropagation()}>
                           <DropdownMenuItem onClick={() => printReceipt(p)}><Printer size={14} className="mr-2" />Print receipt</DropdownMenuItem>
                           <DropdownMenuItem onClick={() => savePdf(p)}><Download size={14} className="mr-2" />Save as PDF</DropdownMenuItem>

@@ -34,6 +34,12 @@ export function lineView(it, product) {
   return { qty: `${qtyFmt(q)}${unit ? ` ${unit}` : ''}`, rate: rs(price), amount: q * price };
 }
 
+/** Bill lines for the printed receipt: loose goods in kilos at the price per kilo, not "1500 @ Rs 11". */
+export const receiptLines = (lines) => lines.map((i) => {
+  const kg = String(i.view?.rate || '').endsWith('/kg');
+  return { name: kg ? `${i.product_name} (kg)` : i.product_name, qty: kg ? num(i.quantity) / 1000 : num(i.quantity), price: kg ? num(i.price) * 1000 : num(i.price), lineTotal: i.view?.amount };
+});
+
 /** Sale rows with the desktop get-invoices / get-sales rules for paid, returned and remaining. */
 export function useSaleRows() {
   const { list } = useDataStore();

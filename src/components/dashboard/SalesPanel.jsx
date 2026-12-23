@@ -1,6 +1,7 @@
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { ShoppingBag } from 'lucide-react';
-import { Empty, Panel, PanelHead, Rs, TipRow, axisTick, compact, keyText, tipBox } from './parts';
+import { change } from './useShopNumbers';
+import { Empty, Headline, Panel, Rs, TipRow, axisTick, compact, keyText, tipBox } from './parts';
 
 /** Sales through the chosen period, drawn over the period before it. */
 export default function SalesPanel({ n }) {
@@ -10,22 +11,23 @@ export default function SalesPanel({ n }) {
   const best = series.reduce((b, r) => (r.revenue > (b?.revenue || 0) ? r : b), null);
   const active = series.filter((r) => r.revenue > 0).length;
   const facts = [
-    ['Total', <Rs key="t" value={cur.revenue} />],
     [`Average ${unit}`, <Rs key="a" value={active ? cur.revenue / active : 0} />],
-    [`Best ${unit}`, best ? <><Rs value={best.revenue} /> <span className="text-[13px] font-normal text-muted-foreground">{keyText(best.key, unit)}</span></> : 'None yet'],
+    [`Best ${unit}`, best ? <><Rs value={best.revenue} /> <span className="text-[12.5px] font-normal text-muted-foreground">{keyText(best.key, unit)}</span></> : 'None yet'],
   ];
   const before = range.versus.charAt(0).toUpperCase() + range.versus.slice(1);
   return (
     <Panel className="flex flex-col overflow-hidden xl:col-span-2">
       <div className="px-5 pt-5 sm:px-6 sm:pt-6">
-        <PanelHead title="Sales" sub={compare ? `${range.title}, against ${range.versus}` : range.title} to="/reports" linkLabel="Reports" />
-        <dl className="mt-4 flex flex-wrap gap-x-9 gap-y-3">
-          {facts.map(([l, v]) => (
-            <div key={l}><dt className="text-[12px] text-muted-foreground">{l}</dt><dd className="mt-0.5 text-[17px] font-semibold tabular-nums tracking-tight">{v}</dd></div>
-          ))}
-        </dl>
+        <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
+          <Headline label="Sales" value={cur.revenue} pct={canCompare ? change(cur.revenue, prev.revenue) : null} versus={range.versus} hint={`${range.title}, after returns`} />
+          <dl className="flex flex-wrap gap-x-8 gap-y-3 sm:pt-0.5">
+            {facts.map(([l, v]) => (
+              <div key={l}><dt className="text-[12px] text-muted-foreground">{l}</dt><dd className="mt-0.5 text-[16px] font-semibold tabular-nums tracking-tight">{v}</dd></div>
+            ))}
+          </dl>
+        </div>
         {compare && (
-          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-muted-foreground">
+          <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-muted-foreground">
             <span className="inline-flex items-center gap-1.5"><span className="h-[3px] w-4 rounded-full bg-primary" />{range.title}</span>
             <span className="inline-flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-muted-foreground/60" />{before}</span>
           </div>

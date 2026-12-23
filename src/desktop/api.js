@@ -11,7 +11,11 @@ import { openPaper, print, savePaper, savePicture } from './lib/paper';
 import {
   accountOf, all, at, balances, billTotal, by, cashBack, day, daysAgo, db, ev, isOpen, khataOwed, khataRows, linesOf, named, netOwed, newest, num, one, paidOn, r2, r6, raw, ready, returned, returnsOf, sentBack, sum, vendorDetails, write,
 } from './records';
-import { accountsNow, cash, cashOf, guardAdvance, isMedicine, lotFor, lotsOf, payCheque, payFrom, paymentNote, stockMoves, undoCheque } from './moves';
+import { customerActions, customerLookups, saleActions } from './customers';
+import { employeeActions } from './employees';
+import { accountActions } from './accounts';
+import { reportActions } from './reports';
+import { cash, cashOf, guardAdvance, isMedicine, lotFor, lotsOf, payCheque, payFrom, paymentNote, stockMoves, undoCheque } from './moves';
 
 const answer = (fn) => async (...args) => {
   try { await ready(); return { success: true, ...(await fn(...args)) }; } catch (e) { return { success: false, error: e?.message || 'That didn’t work. Try again.' }; }
@@ -394,7 +398,6 @@ const shop = {
     const batch = { id: id(), product_id: product.id, quantity_added: stock, quantity_remaining: stock, purchase_price: product.unit_type === 'gram' ? cost / 1000 : cost, date_added: now, date_created: now };
     await write([ev('product', 'create', product), ...(stock > 0 ? [ev('inventory_batch', 'create', batch)] : [])]); return { data: product };
   }),
-  getAccounts: answer(() => ({ data: { accounts: accountsNow(), chartData: [] } })),
   getSettings: answer(() => {
     const s = all('settings')[0] || {}; const mine = getReceiptSettings(); const name = s.store_name || s.business_name || mine.store_name || signedInShop() || 'My Store';
     return { data: { ...mine, ...s, store_name: name, business_name: s.business_name || name } };
@@ -411,8 +414,12 @@ const papers = {
   printViaElectronDialog: answer((html) => print(html)),
   saveInvoicePdf: answer((html) => savePaper(html)),
   saveVendorKhataPdf: answer((html, name) => savePaper(html, `custom-bill-${name || 'vendor'}`)),
+  saveCustomerKhataPdf: answer((html, name) => savePaper(html, `khata-${name || 'customer'}`)),
   saveStatementWa: answer(({ html, name, type }) => (type === 'pdf' ? savePaper(html, `statement-${name}`) : savePicture(html, `statement-${name}`))),
   openExternalUrl: async (url) => { window.open(url, '_blank', 'noopener'); return { success: true }; },
 };
 
-export const api = { ...vendorActions, ...customBills, ...vendorReports, ...cheques, ...purchaseActions, ...shop, ...papers };
+/** Customer screens: each desktop handler, wrapped the same way as the vendor ones. */
+const wrap = (fns) => Object.fromEntries(Object.entries(fns).map(([k, fn]) => [k, answer(fn)]));
+
+export const api = { ...vendorActions, ...customBills, ...vendorReports, ...cheques, ...purchaseActions, ...shop, ...papers, ...wrap(customerActions), ...wrap(saleActions), ...wrap(customerLookups), ...wrap(employeeActions), ...wrap(accountActions), ...wrap(reportActions) };

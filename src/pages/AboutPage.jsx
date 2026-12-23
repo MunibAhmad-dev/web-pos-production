@@ -11,7 +11,7 @@ const MODULES = [
   { icon: Package,      label: 'Inventory & Products',    desc: 'Stock management, batch tracking, adjustments' },
   { icon: Truck,        label: 'Vendors & Purchases',     desc: 'Supplier profiles, POs, outstanding balances' },
   { icon: Users,        label: 'Customers',               desc: 'Customer ledger, khata, route book, reminders' },
-  { icon: Wallet,       label: 'Expenses & Godown',       desc: 'Operational costs and store godown log' },
+  { icon: Wallet,       label: 'Expenses',       desc: 'Rent, bills and other running costs' },
   { icon: Database,     label: 'Accounts & Finance',      desc: 'Account balances, ledger, bank transfers' },
   { icon: CreditCard,   label: 'Cash Register',           desc: 'Session-based cash tracking with history' },
   { icon: Receipt,      label: 'FBR e-Invoicing',         desc: 'Real-time invoice submission to FBR' },

@@ -3569,7 +3569,7 @@ tbody tr:nth-child(even){background:#f9fafb}
       {detailVendorId !== null && (
         <VendorDetailModal
           vendorId={detailVendorId}
-          onClose={() => setDetailVendorId(null)}
+          onClose={() => { setDetailVendorId(null); if (linkedVendorId) navigate('/vendors', { replace: true }); }}
         />
       )}
 

@@ -7,7 +7,7 @@ import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import { DatePicker } from '@/components/form/date-picker';
 import EditSaleModal from '../../components/sales/EditSaleModal';
-import { useSaleActions, ReturnDialog, CancelSaleDialog, num, fmtDay, fmtTime } from '../../components/sales/saleActions';
+import { receiptLines, useSaleActions, ReturnDialog, CancelSaleDialog, num, fmtDay, fmtTime } from '../../components/sales/saleActions';
 import { useInvoiceRows } from '../../components/invoices/useInvoiceRows';
 import BillsSummary from '../../components/invoices/BillsSummary';
 import BillList from '../../components/invoices/BillList';
@@ -90,7 +90,7 @@ export default function InvoicesPage() {
   const invoiceData = (r) => {
     const settings = getReceiptSettings();
     return {
-      saleId: r.id, items: r.lines.map((i) => ({ name: i.product_name, qty: num(i.quantity), price: num(i.price), lineTotal: i.view.amount })),
+      saleId: r.id, items: receiptLines(r.lines),
       subtotal: r.subtotal, discount: r.discount, total: r.total, paymentMethod: r.method || 'cash',
       settings: { ...settings, ...store },
       date: `${fmtDay(r.date)} ${fmtTime(r.date)}`, dateRaw: r.date, customerName: r.customer?.name, customerPhone: r.customer?.phone, customerAddress: r.customer?.address,

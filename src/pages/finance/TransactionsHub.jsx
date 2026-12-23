@@ -18,7 +18,7 @@ export default function TransactionsHub({ initialTab = 'bills' }) {
   const pick = (k) => { setTab(k); setParams(k === 'payments' ? { tab: 'payments' } : {}, { replace: true }); };
   return (
     <div className="flex flex-col gap-2">
-      <div className="mx-auto flex w-full max-w-[1240px] items-center">
+      <div className="mx-auto flex w-full max-w-[1320px] items-center">
         <div className="inline-flex rounded-full bg-muted/70 p-0.5">
           {[['bills', 'Bills', Receipt], ['payments', 'Payments in & out', ArrowLeftRight]].map(([k, l, Icon]) => (
             <button key={k} type="button" onClick={() => pick(k)}

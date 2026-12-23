@@ -82,8 +82,12 @@ export function activityFor(changes, lookup, nextId) {
     } else if (t === 'purchase' && op === 'create') {
       const v = vendName(p.vendor_id);
       add('purchase.create', 'purchase', p.id, null, `Purchase — ${money(p.total ?? p.grand_total)}${v ? ` from ${v}` : ''}`, p.total ?? p.grand_total);
+    } else if (t === 'expense' && op === 'create' && p.salary_month) {
+      // A salary paid from the Employees page writes its own "Paid … salary" entry, as the desktop does.
     } else if (t === 'expense' && op === 'create') {
       add('expense.create', 'expense', p.id, null, `Expense: ${p.title || p.description || p.category || 'expense'} — ${money(p.amount)}`, p.amount);
+    } else if (t === 'expense' && op === 'delete' && (before || p).salary_month) {
+      // The same for deleting one: it writes "Deleted … salary payment".
     } else if (t === 'expense' && op === 'delete') {
       const e = before || p;
       add('expense.delete', 'expense', p.id, null, `Deleted expense: ${e.title || e.description || e.category || 'expense'} — ${money(e.amount)}`, e.amount);

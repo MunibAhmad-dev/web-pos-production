@@ -18,7 +18,7 @@ import { useDataStore, clearDataCache } from '../../store/dataStore';
 import { useModuleSettings } from '../../hooks/useModuleSettings';
 import { fetchStaff, getCurrentStaff, setCurrentStaff, onStaffChange } from '../../lib/staff';
 import { cn } from '@/lib/utils';
-import { useSaleRows, num } from '../../components/sales/saleActions';
+import { receiptLines, useSaleRows, num } from '../../components/sales/saleActions';
 
 // Same page as the desktop app's Settings (src/renderer/pages/Settings.tsx): grouped sidebar with coloured
 // icon tiles, a header with "Save changes", and the same cards. Bill settings are shop-wide — saving here
@@ -928,7 +928,7 @@ function ReprintPanel() {
     return rows.filter((r) => (!cutoff || new Date(r.date) >= cutoff) && (!q || r.search.includes(q) || String(Math.round(r.total)).includes(q))).slice(0, 100);
   }, [rows, search, period]);
   const print = (r) => printInvoice({
-    saleId: r.id, items: r.lines.map((i) => ({ name: i.product_name, qty: num(i.quantity), price: num(i.price), lineTotal: i.view?.amount })),
+    saleId: r.id, items: receiptLines(r.lines),
     subtotal: r.subtotal, discount: r.discount, total: r.total, paymentMethod: r.method || 'cash', settings: getReceiptSettings(),
     date: r.date, dateRaw: r.date, customerName: r.customer?.name, customerPhone: r.customer?.phone, customerAddress: r.customer?.address,
     amountPaid: r.paid, balance: r.remaining,

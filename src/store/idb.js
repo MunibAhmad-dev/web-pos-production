@@ -13,7 +13,7 @@
  */
 
 const DB_NAME    = 'osatech_pos';
-export const DB_VERSION = 7; // 5: adds settings + product_batch stores · 6: activity_log · 7: vendor_cheque
+export const DB_VERSION = 8; // 5: adds settings + product_batch stores · 6: activity_log · 7: vendor_cheque · 8: route book + customer history
 
 export const WINDOW_DAYS = 60;
 
@@ -27,6 +27,8 @@ export const WINDOWED_TYPES = new Set([
   'purchase_return_item',
   'expense',
   'financial_transaction',
+  // What happened to each customer/vendor (payment deleted, bill edited…): grows with every change.
+  'entity_history',
 ]);
 
 // All entity types that get an IDB object store
@@ -48,6 +50,8 @@ export const ALL_IDB_TYPES = [
   // Who did what (desktop + web) — the Activity page.
   'activity_log',
   'vendor_cheque',
+  // Route book (customer areas and who is in each) and the customer/vendor history log.
+  'customer_location', 'customer_location_member', 'entity_history',
 ];
 
 // ── DB lifecycle ──────────────────────────────────────────────────────────────

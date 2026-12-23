@@ -51,6 +51,9 @@ const PLURAL_TO_SINGULAR = {
   product_batches:        'product_batch',
   activity_log:           'activity_log',
   vendor_cheques:         'vendor_cheque',
+  customer_locations:        'customer_location',
+  customer_location_members: 'customer_location_member',
+  entity_history:            'entity_history',
 };
 const ENTITY_TYPES = Object.values(PLURAL_TO_SINGULAR);
 

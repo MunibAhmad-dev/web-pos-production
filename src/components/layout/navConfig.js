@@ -38,7 +38,7 @@ export const navGroups = [
     label: 'Core',
     items: [
       { to: '/dashboard', label: 'Dashboard', icon: LayoutGrid, end: true },
-      { to: '/sales', label: 'Sales', icon: ShoppingCart, end: true, primary: true },
+      { to: '/sales', label: 'Sales', icon: ShoppingCart, end: true, keywords: 'new sale bill pos till' },
       { to: '/invoices', label: 'Invoices', icon: FileText },
     ],
   },
